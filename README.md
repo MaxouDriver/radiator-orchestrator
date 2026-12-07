@@ -55,7 +55,14 @@ Prérequis : Home Assistant 2025.3 ou plus récent, Versatile Thermostat install
 ## Développement
 
 Le moteur de décision (`custom_components/radiator_orchestrator/engine.py`)
-n'importe pas Home Assistant ; il se teste seul :
+n'importe pas Home Assistant ; il se teste seul, avec **Python 3.13**
+(la version de Home Assistant et de la CI ; `StrEnum` exige au moins 3.11) :
+
+```bash
+uv run --no-project --python 3.13 --with pytest python -m pytest -q
+```
+
+ou, dans un environnement Python 3.13 :
 
 ```bash
 pip install pytest
