@@ -1,0 +1,278 @@
+"""Scenario tests of the decision engine.
+
+Each test reads as a sentence: "on a red day at 07:00, ... the target is ...".
+Times are Europe/Paris wall clock, as Home Assistant gives them.
+"""
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from ro_engine import (
+    BudgetReason,
+    Mode,
+    Settings,
+    Snapshot,
+    TempoColor,
+    ZoneInput,
+    compute,
+    tempo_state,
+)
+
+PARIS = ZoneInfo("Europe/Paris")
+S = Settings()
+
+
+def at(y, m, d, hh, mm=0):
+    return datetime(y, m, d, hh, mm, tzinfo=PARIS)
+
+
+def zones(temp=19.0, **kw):
+    return (
+        ZoneInput("bureau", "Bureau", 19.0, 1000, temp, **kw),
+        ZoneInput("cuisine", "Cuisine", 19.0, 1000, temp, **kw),
+        ZoneInput("salon", "Salon", 19.0, 1000, temp, night_lead_minutes=30, **kw),
+        ZoneInput("towel", "Sèche-serviettes", 19.0, 500, temp, **kw),
+    )
+
+
+def snap(now, **kw):
+    kw.setdefault("zones", zones())
+    kw.setdefault("grid_power", 800.0)
+    kw.setdefault("tempo_today", TempoColor.BLUE)
+    kw.setdefault("tempo_tomorrow", TempoColor.BLUE)
+    return Snapshot(now=now, **kw)
+
+
+def target(plan, zone_id):
+    return next(z for z in plan.zones if z.zone_id == zone_id).target
+
+
+# --- Targets -----------------------------------------------------------------
+
+
+def test_daytime_normal_target_is_comfort():
+    plan = compute(snap(at(2026, 12, 7, 14)), S)
+    assert target(plan, "bureau") == 19.0
+    assert plan.zones[0].reason == "Comfort 19.0°C"
+
+
+def test_night_setback_between_20_and_5():
+    plan = compute(snap(at(2026, 12, 7, 23)), S)
+    assert target(plan, "bureau") == 17.0
+    plan = compute(snap(at(2026, 12, 8, 5, 0)), S)
+    assert target(plan, "bureau") == 19.0
+
+
+def test_inertia_zone_ends_night_30_min_earlier():
+    plan = compute(snap(at(2026, 12, 8, 4, 40)), S)
+    assert target(plan, "salon") == 19.0
+    assert target(plan, "bureau") == 17.0
+
+
+def test_schedule_entity_overrides_night_hours():
+    plan = compute(snap(at(2026, 12, 7, 14), night_from_schedule=True), S)
+    assert target(plan, "bureau") == 17.0
+    plan = compute(snap(at(2026, 12, 7, 23), night_from_schedule=False), S)
+    assert target(plan, "bureau") == 19.0
+
+
+def test_heat_pump_priority_lowers_target_by_margin():
+    plan = compute(snap(at(2026, 12, 7, 10), primary_heat_active=True), S)
+    assert target(plan, "bureau") == 18.0
+
+
+def test_away_uses_away_temperature_and_ignores_heat_pump_margin():
+    plan = compute(snap(at(2026, 12, 7, 10), mode=Mode.AWAY, primary_heat_active=True), S)
+    assert target(plan, "bureau") == 12.5
+
+
+# --- Tempo -------------------------------------------------------------------
+
+
+def test_red_day_peak_lowers_target():
+    plan = compute(snap(at(2026, 12, 7, 7), tempo_today=TempoColor.RED), S)
+    assert plan.red_now
+    assert target(plan, "bureau") == 16.5
+
+
+def test_red_day_ignores_night_and_heat_pump():
+    plan = compute(snap(at(2026, 12, 7, 21), tempo_today=TempoColor.RED, primary_heat_active=True), S)
+    assert target(plan, "bureau") == 16.5
+
+
+def test_preheat_evening_before_red_day():
+    plan = compute(snap(at(2026, 12, 7, 23), tempo_tomorrow=TempoColor.RED), S)
+    assert plan.preheat
+    assert target(plan, "bureau") == 21.5
+    assert plan.budget_reason == BudgetReason.OFF_PEAK
+
+
+def test_preheat_early_morning_of_red_day():
+    plan = compute(snap(at(2026, 12, 7, 3), tempo_today=TempoColor.RED), S)
+    assert plan.preheat
+    assert target(plan, "bureau") == 21.5
+
+
+def test_unknown_tomorrow_never_preheats():
+    plan = compute(snap(at(2026, 12, 7, 23), tempo_tomorrow=TempoColor.UNKNOWN), S)
+    assert not plan.preheat
+    assert target(plan, "bureau") == 17.0
+
+
+def test_unknown_today_warns_and_does_not_apply_red():
+    plan = compute(snap(at(2026, 12, 7, 10), tempo_today=TempoColor.UNKNOWN), S)
+    assert not plan.red_now
+    assert any("Tempo" in w for w in plan.warnings)
+
+
+def test_tempo_saving_off_ignores_red():
+    s = Settings(tempo_saving=False)
+    assert tempo_state(at(2026, 12, 7, 10), s, TempoColor.RED, TempoColor.RED) == (False, False)
+
+
+def test_away_on_red_day_keeps_frost_floor():
+    plan = compute(snap(at(2026, 12, 7, 10), mode=Mode.AWAY, tempo_today=TempoColor.RED), S)
+    # 12.5 - 2.5 = 10.0, exactly the floor
+    assert target(plan, "bureau") == 10.0
+    s = Settings(tempo_offset=4)
+    plan = compute(snap(at(2026, 12, 7, 10), mode=Mode.AWAY, tempo_today=TempoColor.RED), s)
+    assert target(plan, "bureau") == 10.0
+    assert "Frost floor" in plan.zones[0].reason
+
+
+# --- Budget and max power ----------------------------------------------------
+
+
+def test_daytime_smooth_budget_one_radiator():
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.9)), S)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+    assert plan.heating_budget == 1000
+
+
+def test_off_peak_full_budget():
+    plan = compute(snap(at(2026, 12, 7, 23)), S)
+    assert plan.heating_budget == 3500
+
+
+def test_catch_up_when_room_far_below_target():
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.4)), S)
+    assert plan.budget_reason == BudgetReason.CATCH_UP
+    assert plan.heating_budget == 3500
+
+
+def test_catch_up_continues_until_target_reached():
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.8), radiators_power=2000, grid_power=2600), S)
+    assert plan.budget_reason == BudgetReason.CATCH_UP
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(19.1), radiators_power=2000, grid_power=2600), S)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+
+
+def test_max_power_is_base_load_plus_budget():
+    # house uses 600 W without radiators, radiators 1000 W -> grid 1600 W
+    plan = compute(snap(at(2026, 12, 7, 14), grid_power=1600, radiators_power=1000), S)
+    assert plan.base_load == 600
+    assert plan.max_power == 1600
+
+
+def test_max_power_capped_by_overload_limit():
+    plan = compute(snap(at(2026, 12, 7, 23), grid_power=4000, radiators_power=0), S)
+    assert plan.max_power == 5200
+
+
+def test_battery_charging_from_grid_counts_in_base_load():
+    # 2000 W battery charge + 500 W house = 2500 W base load
+    plan = compute(snap(at(2026, 12, 7, 23), grid_power=2500, radiators_power=0), S)
+    assert plan.max_power == min(2500 + 3500, 5200)
+
+
+def test_grid_unknown_falls_back_to_smooth_budget():
+    plan = compute(snap(at(2026, 12, 7, 23), grid_power=None), S)
+    assert plan.budget_reason == BudgetReason.GRID_UNKNOWN
+    assert plan.heating_budget == 1000
+    assert plan.max_power == 2500
+    assert plan.warnings
+
+
+def test_radiators_power_unknown_uses_assumed_house_load():
+    # grid 3000 W includes radiators we cannot measure: never trust it as base load
+    plan = compute(snap(at(2026, 12, 7, 23), grid_power=3000, radiators_power=None), S)
+    assert plan.base_load is None
+    assert plan.max_power == 5000  # assumed 1500 W + full budget 3500 W
+    assert any("Radiators power" in w for w in plan.warnings)
+
+
+def test_stale_sensor_is_reported_and_ignored_for_catch_up():
+    zs = (ZoneInput("bureau", "Bureau", 19.0, 1000, 15.0, temperature_stale=True),)
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zs), S)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+    assert any("Bureau" in w for w in plan.warnings)
+
+
+def test_held_zone_is_reported_and_excluded():
+    zs = (ZoneInput("bureau", "Bureau", 19.0, 1000, 17.0, held=True),
+          ZoneInput("cuisine", "Cuisine", 19.0, 1000, 19.0))
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zs), S)
+    assert plan.zones[0].held
+    assert plan.zones[0].reason == "Held (manual)"
+    assert plan.budget_reason == BudgetReason.SMOOTH
+
+
+# --- Solar -------------------------------------------------------------------
+
+SOLAR = Settings(solar_priority=True)
+
+
+def test_solar_surplus_raises_budget_and_target_when_cooling():
+    # exporting 1200 W while radiators draw 0
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-1200, temperature_trend=-0.3), SOLAR)
+    assert plan.solar_surplus == 1200
+    assert plan.budget_reason == BudgetReason.SOLAR
+    assert plan.heating_budget == 1200
+    assert target(plan, "bureau") == 20.0
+
+
+def test_solar_surplus_counts_power_already_used_by_radiators():
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-200, radiators_power=1000), SOLAR)
+    assert plan.solar_surplus == 1200
+
+
+def test_no_solar_boost_when_house_warming():
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-1200, temperature_trend=0.4), SOLAR)
+    assert target(plan, "bureau") == 19.0
+    assert plan.heating_budget == 1200  # budget still allows using the sun
+
+
+def test_small_surplus_ignored():
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-200), SOLAR)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+
+
+def test_solar_disabled_by_default():
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-1200, temperature_trend=-0.3), S)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+    assert target(plan, "bureau") == 19.0
+
+
+def test_solar_on_red_day_stacks_with_tempo():
+    plan = compute(snap(at(2026, 12, 7, 13), grid_power=-1200, temperature_trend=-0.3,
+                        tempo_today=TempoColor.RED), SOLAR)
+    assert target(plan, "bureau") == 17.5
+
+
+# --- Clock edge cases --------------------------------------------------------
+
+
+@pytest.mark.parametrize("now", [
+    at(2026, 3, 29, 1, 30), at(2026, 3, 29, 3, 30),  # spring forward
+    at(2026, 10, 25, 2, 30), at(2026, 10, 25, 3, 30),  # fall back
+])
+def test_dst_nights_are_still_night(now):
+    plan = compute(snap(now), S)
+    assert target(plan, "bureau") == 17.0
+
+
+def test_midnight_is_night_and_off_peak():
+    plan = compute(snap(at(2026, 12, 8, 0, 0)), S)
+    assert target(plan, "bureau") == 17.0
+    assert plan.budget_reason == BudgetReason.OFF_PEAK

@@ -1,0 +1,14 @@
+{
+  "domain": "radiator_orchestrator",
+  "name": "Radiator Orchestrator",
+  "codeowners": ["@MaxouDriver"],
+  "config_flow": true,
+  "dependencies": [],
+  "after_dependencies": ["versatile_thermostat"],
+  "documentation": "https://github.com/MaxouDriver/radiator-orchestrator",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/MaxouDriver/radiator-orchestrator/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

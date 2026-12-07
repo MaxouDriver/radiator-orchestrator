@@ -1,0 +1,151 @@
+"""Sensors: what the orchestrator decided, and why."""
+
+from __future__ import annotations
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import UnitOfPower, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import OrchestratorConfigEntry
+from .entity import HubEntity, ZoneEntity
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: OrchestratorConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    c = entry.runtime_data
+    async_add_entities(
+        [MaxPowerSensor(c), BudgetSensor(c), SummarySensor(c), BaseLoadSensor(c)]
+    )
+    for zone in c.zones.values():
+        async_add_entities(
+            [ZoneTargetSensor(c, zone), ZoneReasonSensor(c, zone)],
+            config_subentry_id=zone.zone_id,
+        )
+
+
+class MaxPowerSensor(HubEntity, SensorEntity):
+    """The value Versatile Thermostat must use as its 'max power' sensor."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "max_power")
+
+    @property
+    def native_value(self):
+        return self.controller.plan.max_power if self.controller.plan else None
+
+
+class BudgetSensor(HubEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "heating_budget")
+
+    @property
+    def native_value(self):
+        return self.controller.plan.heating_budget if self.controller.plan else None
+
+    @property
+    def extra_state_attributes(self):
+        p = self.controller.plan
+        if p is None:
+            return None
+        return {
+            "reason": p.budget_reason.value,
+            "red_day_peak": p.red_now,
+            "preheat": p.preheat,
+            "solar_surplus_w": p.solar_surplus,
+        }
+
+
+class BaseLoadSensor(HubEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "base_load")
+
+    @property
+    def native_value(self):
+        return self.controller.plan.base_load if self.controller.plan else None
+
+
+class SummarySensor(HubEntity, SensorEntity):
+    """One readable line, plus the last actions taken."""
+
+    _unrecorded_attributes = frozenset({"last_actions", "warnings"})
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "summary")
+
+    @property
+    def native_value(self):
+        p = self.controller.plan
+        if p is None:
+            return "Starting"
+        text = p.summary
+        if not self.controller.state.apply:
+            text = "[Observation] " + text
+        return text[:255]
+
+    @property
+    def extra_state_attributes(self):
+        p = self.controller.plan
+        return {
+            "applying": self.controller.state.apply,
+            "warnings": p.warnings if p else [],
+            "last_actions": self.controller.last_actions,
+            "last_run": self.controller.last_run,
+        }
+
+
+class ZoneTargetSensor(ZoneEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _unrecorded_attributes = frozenset({"components"})
+
+    def __init__(self, c, zone) -> None:
+        super().__init__(c, zone, "effective_target")
+
+    @property
+    def native_value(self):
+        zp = self.zone_plan
+        return zp.target if zp else None
+
+    @property
+    def extra_state_attributes(self):
+        zp = self.zone_plan
+        if zp is None:
+            return None
+        return {
+            "components": zp.components,
+            "gap": zp.gap,
+            "held": zp.held,
+            "thermostat": self.zone.climate,
+        }
+
+
+class ZoneReasonSensor(ZoneEntity, SensorEntity):
+    def __init__(self, c, zone) -> None:
+        super().__init__(c, zone, "reason")
+
+    @property
+    def native_value(self):
+        zp = self.zone_plan
+        return zp.reason[:255] if zp else None

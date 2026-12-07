@@ -1,0 +1,47 @@
+"""Settings exposed as number / switch entities (adjustable from a dashboard).
+
+Each entry maps to a field of ``engine.Settings``; the defaults come from
+there, so there is only one place that defines them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .engine import Settings
+
+_D = Settings()
+
+
+@dataclass(frozen=True)
+class NumberSpec:
+    key: str
+    minimum: float
+    maximum: float
+    step: float
+    unit: str
+    icon: str
+
+    @property
+    def default(self) -> float:
+        return float(getattr(_D, self.key))
+
+
+NUMBERS: tuple[NumberSpec, ...] = (
+    NumberSpec("full_budget", 0, 9000, 100, "W", "mdi:flash"),
+    NumberSpec("smooth_budget", 0, 9000, 100, "W", "mdi:flash-outline"),
+    NumberSpec("overload_limit", 1000, 36000, 100, "W", "mdi:flash-alert"),
+    NumberSpec("base_load_fallback", 0, 9000, 100, "W", "mdi:home-lightning-bolt"),
+    NumberSpec("away_temperature", 7, 20, 0.5, "°C", "mdi:airplane"),
+    NumberSpec("night_setback", 0, 6, 0.5, "°C", "mdi:weather-night"),
+    NumberSpec("night_start", 0, 23.5, 0.5, "h", "mdi:clock-start"),
+    NumberSpec("night_end", 0, 23.5, 0.5, "h", "mdi:clock-end"),
+    NumberSpec("tempo_offset", 0, 6, 0.5, "°C", "mdi:calendar-alert"),
+    NumberSpec("primary_heat_margin", 0, 3, 0.1, "°C", "mdi:heat-pump"),
+    NumberSpec("catch_up_gap", 0.1, 3, 0.1, "°C", "mdi:run-fast"),
+    NumberSpec("frost_floor", 5, 15, 0.5, "°C", "mdi:snowflake-thermometer"),
+    NumberSpec("solar_max_boost", 0, 3, 0.5, "°C", "mdi:solar-power"),
+    NumberSpec("solar_min_surplus", 0, 5000, 50, "W", "mdi:solar-power-variant"),
+)
+
+SWITCHES: tuple[str, ...] = ("tempo_saving", "solar_priority")

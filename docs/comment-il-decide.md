@@ -1,0 +1,85 @@
+# Comment il décide
+
+L'orchestrateur recalcule tout **chaque minute**, et quelques secondes après
+chaque changement d'une entrée (couleur Tempo, puissance réseau, sonde,
+planning, réglage). Le calcul est fait par `engine.py`, sans état caché : à
+entrées égales, résultat égal.
+
+## 1. La consigne de chaque pièce
+
+On part de la **consigne confort** de la pièce (entité `Consigne confort`),
+ou de la **température absence** si le mode est *Absent*. On ajoute ensuite,
+dans cet ordre :
+
+| Situation | Effet | Remarque |
+| --- | --- | --- |
+| Jour rouge Tempo, 06h-22h | − décalage Tempo (2,5 °C) | annule nuit et PAC |
+| Heures creuses avant un jour rouge | + décalage Tempo (préchauffage) | 22h-24h la veille, 0h-6h le jour même |
+| Nuit | − réduit de nuit (2 °C) | sauf jour rouge et préchauffage |
+| PAC active | − marge PAC (1 °C) | sauf absence et jour rouge |
+| Surplus solaire et maison qui se refroidit | + bonus solaire (1 °C) | si la priorité solaire est activée |
+| Résultat sous le plancher hors-gel | remonté au plancher (10 °C) | toujours |
+
+Chaque terme apparaît dans l'attribut `components` de la consigne effective,
+et dans la raison : par exemple `Comfort 19.0°C + Night -2°C`.
+
+**Couleur Tempo inconnue.** Une couleur inconnue ne déclenche jamais rien :
+pas de baisse, pas de préchauffage. Une alerte apparaît si la couleur du jour
+est inconnue.
+
+**Nuit.** Par défaut de `Début de nuit` à `Fin de nuit` (20h → 5h). Si un
+*planning confort* est configuré, la nuit est quand ce planning est *off*. Une
+pièce peut finir sa nuit en avance (réglage de la zone, utile pour un radiateur
+à inertie).
+
+## 2. Le budget des radiateurs
+
+| Situation | Budget |
+| --- | --- |
+| Heures creuses (22h-6h) ou préchauffage | budget complet (3500 W) |
+| Une pièce à 0,5 °C ou plus sous sa consigne | budget complet (rattrapage), jusqu'à ce que toutes les pièces atteignent leur consigne |
+| Sinon, heures pleines | budget lissé (1000 W) |
+| Priorité solaire et surplus plus grand que ce budget | le surplus |
+| Puissance réseau inconnue ou figée (> 5 min) | budget lissé, avec alerte |
+
+Le bonus solaire n'est jamais compté dans le rattrapage : être sous une
+consigne relevée par le soleil ne fait jamais tirer sur le réseau.
+
+## 3. La puissance max donnée à Versatile Thermostat
+
+VTherm coupe un radiateur quand *consommation de la maison + puissance du
+radiateur > puissance max*. L'orchestrateur publie :
+
+```
+puissance max = consommation hors radiateurs + budget radiateurs
+              (plafonnée à la limite de surcharge, 5200 W)
+consommation hors radiateurs = puissance réseau − puissance des radiateurs
+```
+
+Ainsi les radiateurs, ensemble, ne dépassent pas le budget, et la maison
+entière ne dépasse jamais la limite de surcharge. La charge de la batterie
+depuis le réseau fait partie de la consommation hors radiateurs : elle réduit
+d'elle-même la place laissée aux radiateurs près de la limite.
+
+Si la puissance réseau est inconnue, on suppose une consommation hors
+radiateurs fixe (`Consommation supposée si réseau inconnu`, 1500 W).
+
+> La documentation de VTherm le rappelle : son délestage **n'est pas une
+> sécurité** (jusqu'à 20 s de réaction). Le disjoncteur reste la protection.
+
+## 4. Appliquer
+
+Si « Appliquer aux thermostats » est allumé, pour chaque pièce gérée :
+
+- le thermostat VTherm doit être en mode *Chauffe* (sinon on n'y touche pas) ;
+- si sa consigne diffère de plus de 0,05 °C, on envoie la nouvelle consigne ;
+- un événement `radiator_orchestrator_decision` est émis (pièce, ancienne et
+  nouvelle consigne, raison, budget).
+
+**Réglage manuel respecté.** Si quelqu'un change la consigne d'un VTherm (carte,
+appli, voix), la pièce passe en *Held (manual)* pendant `Durée de respect d'un
+réglage manuel` (2 h). Rallumer « Pilotage actif » de la pièce annule
+l'attente.
+
+**Démarrage.** Après un redémarrage, l'orchestrateur attend 60 s que les
+entités et les radiateurs soient revenus avant de calculer.

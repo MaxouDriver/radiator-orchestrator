@@ -1,0 +1,174 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Radiator Orchestrator",
+        "description": "Capteurs lus par l'orchestrateur. Ajoutez ensuite les pièces avec « Ajouter une zone ».",
+        "data": {
+          "grid_power_entity": "Capteur de puissance réseau (W, + soutirage / − injection)",
+          "radiators_power_entity": "Capteur de puissance totale des radiateurs (W)",
+          "tempo_today_entity": "Couleur Tempo du jour",
+          "tempo_tomorrow_entity": "Couleur Tempo de demain",
+          "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
+          "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
+          "temperature_trend_entity": "Tendance de température intérieure (°C/h)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Capteurs",
+        "data": {
+          "grid_power_entity": "Capteur de puissance réseau (W, + soutirage / − injection)",
+          "radiators_power_entity": "Capteur de puissance totale des radiateurs (W)",
+          "tempo_today_entity": "Couleur Tempo du jour",
+          "tempo_tomorrow_entity": "Couleur Tempo de demain",
+          "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
+          "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
+          "temperature_trend_entity": "Tendance de température intérieure (°C/h)"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "zone": {
+      "entry_type": "Zone",
+      "initiate_flow": {
+        "user": "Ajouter une zone"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter une pièce",
+          "data": {
+            "name": "Nom de la pièce",
+            "climate_entity": "Versatile Thermostat de la pièce",
+            "temperature_entity": "Sonde de la pièce (facultatif, fraîcheur vérifiée)",
+            "radiator_power": "Puissance du radiateur",
+            "night_lead_minutes": "Fin du réduit de nuit en avance de (inertie)"
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier une pièce",
+          "data": {
+            "name": "Nom de la pièce",
+            "climate_entity": "Versatile Thermostat de la pièce",
+            "temperature_entity": "Sonde de la pièce (facultatif, fraîcheur vérifiée)",
+            "radiator_power": "Puissance du radiateur",
+            "night_lead_minutes": "Fin du réduit de nuit en avance de (inertie)"
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Pièce mise à jour"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "max_power": {
+        "name": "Puissance max pour Versatile Thermostat"
+      },
+      "heating_budget": {
+        "name": "Budget radiateurs"
+      },
+      "base_load": {
+        "name": "Consommation hors radiateurs"
+      },
+      "summary": {
+        "name": "Synthèse"
+      },
+      "effective_target": {
+        "name": "Consigne effective"
+      },
+      "reason": {
+        "name": "Raison"
+      }
+    },
+    "number": {
+      "full_budget": {
+        "name": "Budget complet"
+      },
+      "smooth_budget": {
+        "name": "Budget lissé (heures pleines)"
+      },
+      "overload_limit": {
+        "name": "Limite de surcharge"
+      },
+      "base_load_fallback": {
+        "name": "Consommation supposée si réseau inconnu"
+      },
+      "away_temperature": {
+        "name": "Température absence"
+      },
+      "night_setback": {
+        "name": "Réduit de nuit"
+      },
+      "night_start": {
+        "name": "Début de nuit (heure)"
+      },
+      "night_end": {
+        "name": "Fin de nuit (heure)"
+      },
+      "tempo_offset": {
+        "name": "Décalage jour rouge Tempo"
+      },
+      "primary_heat_margin": {
+        "name": "Marge priorité PAC"
+      },
+      "catch_up_gap": {
+        "name": "Écart de rattrapage (budget complet)"
+      },
+      "frost_floor": {
+        "name": "Plancher hors-gel"
+      },
+      "solar_max_boost": {
+        "name": "Bonus solaire"
+      },
+      "solar_min_surplus": {
+        "name": "Surplus solaire minimum"
+      },
+      "manual_hold_hours": {
+        "name": "Durée de respect d'un réglage manuel"
+      },
+      "comfort_target": {
+        "name": "Consigne confort"
+      }
+    },
+    "switch": {
+      "apply": {
+        "name": "Appliquer aux thermostats"
+      },
+      "tempo_saving": {
+        "name": "Économie Tempo"
+      },
+      "solar_priority": {
+        "name": "Priorité solaire"
+      },
+      "managed": {
+        "name": "Pilotage actif"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "normal": "Normal",
+          "away": "Absent"
+        }
+      }
+    },
+    "datetime": {
+      "away_until": {
+        "name": "Absent jusqu'au"
+      }
+    }
+  },
+  "issues": {
+    "degraded": {
+      "title": "Radiator Orchestrator fonctionne en mode dégradé",
+      "description": "Des entrées manquent ou sont figées : {details}. Les consignes restent sûres (plancher hors-gel) et le budget repasse au budget lissé si la puissance réseau est inconnue."
+    }
+  }
+}

@@ -1,0 +1,174 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Radiator Orchestrator",
+        "description": "Sensors the orchestrator reads. Add rooms afterwards with 'Add zone'.",
+        "data": {
+          "grid_power_entity": "Grid power sensor (W, + import / − export)",
+          "radiators_power_entity": "Total radiators power sensor (W)",
+          "tempo_today_entity": "Tempo colour today",
+          "tempo_tomorrow_entity": "Tempo colour tomorrow",
+          "comfort_schedule_entity": "Comfort schedule (off = night setback)",
+          "primary_heat_entity": "Cheaper heat source active (heat pump)",
+          "temperature_trend_entity": "Indoor temperature trend (°C/h)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sensors",
+        "data": {
+          "grid_power_entity": "Grid power sensor (W, + import / − export)",
+          "radiators_power_entity": "Total radiators power sensor (W)",
+          "tempo_today_entity": "Tempo colour today",
+          "tempo_tomorrow_entity": "Tempo colour tomorrow",
+          "comfort_schedule_entity": "Comfort schedule (off = night setback)",
+          "primary_heat_entity": "Cheaper heat source active (heat pump)",
+          "temperature_trend_entity": "Indoor temperature trend (°C/h)"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "zone": {
+      "entry_type": "Zone",
+      "initiate_flow": {
+        "user": "Add zone"
+      },
+      "step": {
+        "user": {
+          "title": "Add a room",
+          "data": {
+            "name": "Room name",
+            "climate_entity": "Versatile Thermostat of the room",
+            "temperature_entity": "Room temperature sensor (optional, checks freshness)",
+            "radiator_power": "Radiator power",
+            "night_lead_minutes": "End night setback earlier by (inertia)"
+          }
+        },
+        "reconfigure": {
+          "title": "Edit a room",
+          "data": {
+            "name": "Room name",
+            "climate_entity": "Versatile Thermostat of the room",
+            "temperature_entity": "Room temperature sensor (optional, checks freshness)",
+            "radiator_power": "Radiator power",
+            "night_lead_minutes": "End night setback earlier by (inertia)"
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Room updated"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "max_power": {
+        "name": "Max power for Versatile Thermostat"
+      },
+      "heating_budget": {
+        "name": "Radiators budget"
+      },
+      "base_load": {
+        "name": "House load without radiators"
+      },
+      "summary": {
+        "name": "Summary"
+      },
+      "effective_target": {
+        "name": "Effective target"
+      },
+      "reason": {
+        "name": "Reason"
+      }
+    },
+    "number": {
+      "full_budget": {
+        "name": "Full budget"
+      },
+      "smooth_budget": {
+        "name": "Smooth budget (peak hours)"
+      },
+      "overload_limit": {
+        "name": "Overload limit"
+      },
+      "base_load_fallback": {
+        "name": "Assumed house load if grid unknown"
+      },
+      "away_temperature": {
+        "name": "Away temperature"
+      },
+      "night_setback": {
+        "name": "Night setback"
+      },
+      "night_start": {
+        "name": "Night start (hour)"
+      },
+      "night_end": {
+        "name": "Night end (hour)"
+      },
+      "tempo_offset": {
+        "name": "Tempo red day offset"
+      },
+      "primary_heat_margin": {
+        "name": "Heat pump priority margin"
+      },
+      "catch_up_gap": {
+        "name": "Catch-up gap (full budget)"
+      },
+      "frost_floor": {
+        "name": "Frost floor"
+      },
+      "solar_max_boost": {
+        "name": "Solar boost"
+      },
+      "solar_min_surplus": {
+        "name": "Minimum solar surplus"
+      },
+      "manual_hold_hours": {
+        "name": "Manual change hold"
+      },
+      "comfort_target": {
+        "name": "Comfort target"
+      }
+    },
+    "switch": {
+      "apply": {
+        "name": "Apply to thermostats"
+      },
+      "tempo_saving": {
+        "name": "Tempo saving"
+      },
+      "solar_priority": {
+        "name": "Solar priority"
+      },
+      "managed": {
+        "name": "Managed"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "normal": "Normal",
+          "away": "Away"
+        }
+      }
+    },
+    "datetime": {
+      "away_until": {
+        "name": "Away until"
+      }
+    }
+  },
+  "issues": {
+    "degraded": {
+      "title": "Radiator Orchestrator runs in degraded mode",
+      "description": "Some inputs are missing or stale: {details}. Targets stay safe (frost floor) and the budget falls back to the smooth budget when grid power is unknown."
+    }
+  }
+}

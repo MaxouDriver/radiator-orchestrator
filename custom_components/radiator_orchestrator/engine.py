@@ -1,0 +1,328 @@
+"""Pure decision engine of Radiator Orchestrator.
+
+This module has NO Home Assistant import on purpose: it takes a snapshot of
+the house (temperatures, time, Tempo colours, grid power...) and returns a
+plan (one target temperature per zone, a power budget for the radiators and
+the reasons behind every number). Everything here is deterministic and
+covered by ``tests/test_engine.py``.
+
+Division of work with Versatile Thermostat (VTherm):
+- VTherm regulates each room: it decides when the radiator heats (TPI cycles),
+  handles its own safety mode and window detection, and sheds radiators when
+  the house would exceed its "max power".
+- The orchestrator decides WHAT each room should aim for (target temperature)
+  and HOW MUCH power the radiators may use together (it publishes the
+  "max power" sensor that VTherm reads).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+
+class TempoColor(StrEnum):
+    BLUE = "blue"
+    WHITE = "white"
+    RED = "red"
+    UNKNOWN = "unknown"
+
+
+class Mode(StrEnum):
+    NORMAL = "normal"
+    AWAY = "away"
+
+
+class BudgetReason(StrEnum):
+    OFF_PEAK = "off_peak"
+    SMOOTH = "smooth"
+    CATCH_UP = "catch_up"
+    SOLAR = "solar"
+    GRID_UNKNOWN = "grid_unknown"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Tunable values. Defaults reproduce the user's previous automation."""
+
+    # Power (W)
+    full_budget: float = 3500.0
+    smooth_budget: float = 1000.0
+    overload_limit: float = 5200.0
+    base_load_fallback: float = 1500.0
+    # Hours (local wall clock). Peak = smooth budget applies.
+    peak_start: int = 6
+    peak_end: int = 22
+    night_start: float = 20.0
+    night_end: float = 5.0
+    # Temperatures (°C)
+    away_temperature: float = 12.5
+    night_setback: float = 2.0
+    tempo_offset: float = 2.5
+    primary_heat_margin: float = 1.0
+    catch_up_gap: float = 0.5
+    frost_floor: float = 10.0
+    solar_max_boost: float = 1.0
+    # Switches
+    tempo_saving: bool = True
+    solar_priority: bool = False
+    # Solar: minimum surplus (W) before solar is used at all
+    solar_min_surplus: float = 300.0
+
+
+@dataclass(frozen=True)
+class ZoneInput:
+    zone_id: str
+    name: str
+    base_target: float
+    radiator_power: float
+    temperature: float | None = None
+    temperature_stale: bool = False
+    # Minutes this zone ends its night setback early (inertia head start).
+    night_lead_minutes: int = 0
+    # Zone is excluded from orchestration (manual hold or switched off).
+    held: bool = False
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    now: datetime
+    zones: tuple[ZoneInput, ...]
+    mode: Mode = Mode.NORMAL
+    tempo_today: TempoColor = TempoColor.UNKNOWN
+    tempo_tomorrow: TempoColor = TempoColor.UNKNOWN
+    # Total grid power, W. Positive = import, negative = export. None = unknown.
+    grid_power: float | None = None
+    # Power drawn by all radiators right now, W (measured). None = unknown.
+    radiators_power: float | None = 0.0
+    # A cheaper heat source (heat pump) is available and running its schedule.
+    primary_heat_active: bool = False
+    # Night setback from an HA schedule entity. None = use settings hours.
+    night_from_schedule: bool | None = None
+    # Indoor temperature trend, °C per hour (negative = house cooling down).
+    temperature_trend: float | None = None
+
+
+@dataclass
+class ZonePlan:
+    zone_id: str
+    name: str
+    target: float
+    held: bool
+    components: dict[str, float] = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
+    gap: float | None = None
+
+    @property
+    def reason(self) -> str:
+        return " + ".join(self.reasons) if self.reasons else "Normal"
+
+
+@dataclass
+class Plan:
+    zones: list[ZonePlan]
+    heating_budget: float
+    budget_reason: BudgetReason
+    max_power: float
+    base_load: float | None
+    red_now: bool
+    preheat: bool
+    solar_surplus: float
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def summary(self) -> str:
+        parts = [z.name + " " + f"{z.target:.1f}°C" for z in self.zones if not z.held]
+        head = f"Budget {self.heating_budget:.0f} W ({self.budget_reason.value})"
+        if self.warnings:
+            head += " ⚠ " + "; ".join(self.warnings)
+        return head + " | " + ", ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Time helpers
+# ---------------------------------------------------------------------------
+
+
+def _hour_float(now: datetime) -> float:
+    return now.hour + now.minute / 60
+
+
+def _in_window(h: float, start: float, end: float) -> bool:
+    """True if h is in [start, end), windows may cross midnight."""
+    if start == end:
+        return False
+    if start < end:
+        return start <= h < end
+    return h >= start or h < end
+
+
+def tempo_state(now: datetime, s: Settings, today: TempoColor, tomorrow: TempoColor) -> tuple[bool, bool]:
+    """Return (red_now, preheat).
+
+    ``today``/``tomorrow`` are CALENDAR days (as published by the Tempo APIs).
+    A red peak runs 06:00-22:00 of a red calendar day. The cheap hours before it
+    are 22:00-24:00 of the previous day (tomorrow is red) and 00:00-06:00 of the
+    red day itself (today is red). An unknown colour never triggers anything.
+    """
+    if not s.tempo_saving:
+        return False, False
+    h = _hour_float(now)
+    red_now = today == TempoColor.RED and _in_window(h, s.peak_start, s.peak_end)
+    preheat = (h >= s.peak_end and tomorrow == TempoColor.RED) or (
+        h < s.peak_start and today == TempoColor.RED
+    )
+    return red_now, preheat
+
+
+# ---------------------------------------------------------------------------
+# Targets
+# ---------------------------------------------------------------------------
+
+
+def _zone_night(snap: Snapshot, s: Settings, zone: ZoneInput) -> bool:
+    if snap.night_from_schedule is not None:
+        night = snap.night_from_schedule
+        if not night or zone.night_lead_minutes <= 0:
+            return night
+        # Schedule-driven: lead handled by ending the night earlier.
+    h = _hour_float(snap.now)
+    end = (s.night_end - zone.night_lead_minutes / 60) % 24
+    if snap.night_from_schedule is not None:
+        # Schedule says night; only cut it short within the lead window.
+        return not _in_window(h, end, s.night_end)
+    return _in_window(h, s.night_start, end)
+
+
+def _solar_surplus(snap: Snapshot) -> float:
+    """Power the radiators could use without importing from the grid."""
+    if snap.grid_power is None:
+        return 0.0
+    return max(0.0, (snap.radiators_power or 0.0) - snap.grid_power)
+
+
+def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, preheat: bool,
+                solar_boost: float) -> ZonePlan:
+    away = snap.mode == Mode.AWAY
+    base = s.away_temperature if away else zone.base_target
+    comp: dict[str, float] = {"base": base}
+    reasons: list[str] = ["Away" if away else "Comfort " + f"{base:.1f}°C"]
+
+    if red_now:
+        comp["tempo"] = -s.tempo_offset
+        reasons.append(f"Red day -{s.tempo_offset:g}°C")
+    elif preheat:
+        comp["tempo"] = s.tempo_offset
+        reasons.append(f"Pre-heat before red day +{s.tempo_offset:g}°C")
+    else:
+        if _zone_night(snap, s, zone):
+            comp["night"] = -s.night_setback
+            reasons.append(f"Night -{s.night_setback:g}°C")
+        if snap.primary_heat_active and not away:
+            comp["primary_heat"] = -s.primary_heat_margin
+            reasons.append(f"Heat pump first -{s.primary_heat_margin:g}°C")
+
+    if solar_boost > 0:
+        comp["solar"] = solar_boost
+        reasons.append(f"Solar +{solar_boost:g}°C")
+
+    target = sum(comp.values())
+    if target < s.frost_floor:
+        comp["frost_floor"] = s.frost_floor - target
+        target = s.frost_floor
+        reasons.append(f"Frost floor {s.frost_floor:g}°C")
+
+    # The gap drives the catch-up budget. It ignores the solar boost: being
+    # below a solar-raised target must never pull power from the grid.
+    gap = None
+    if zone.temperature is not None and not zone.temperature_stale:
+        gap = round(target - comp.get("solar", 0.0) - zone.temperature, 2)
+
+    return ZonePlan(
+        zone_id=zone.zone_id,
+        name=zone.name,
+        target=round(target, 1),
+        held=zone.held,
+        components=comp,
+        reasons=(["Held (manual)"] if zone.held else reasons),
+        gap=gap,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+
+def compute(snap: Snapshot, s: Settings) -> Plan:
+    warnings: list[str] = []
+    red_now, preheat = tempo_state(snap.now, s, snap.tempo_today, snap.tempo_tomorrow)
+    if s.tempo_saving and snap.tempo_today == TempoColor.UNKNOWN:
+        warnings.append("Tempo colour of today unknown")
+
+    surplus = _solar_surplus(snap)
+    smallest = min((z.radiator_power for z in snap.zones), default=0.0)
+    solar_on = s.solar_priority and surplus >= max(s.solar_min_surplus, 0.0)
+    # Store solar heat only if the house is losing heat (or the trend is unknown
+    # and there is enough surplus to run at least one radiator).
+    solar_boost = 0.0
+    if solar_on and surplus >= smallest and snap.mode != Mode.AWAY:
+        losing = snap.temperature_trend is None or snap.temperature_trend < 0
+        if losing:
+            solar_boost = s.solar_max_boost
+
+    zones = [zone_target(snap, s, z, red_now, preheat, solar_boost) for z in snap.zones]
+
+    stale = [z.name for z in snap.zones if z.temperature is None or z.temperature_stale]
+    if stale:
+        warnings.append("No fresh temperature for " + ", ".join(stale))
+
+    # --- Heating budget --------------------------------------------------
+    h = _hour_float(snap.now)
+    active = [z for z in zones if not z.held and z.gap is not None]
+    max_gap = max((z.gap for z in active), default=0.0)
+    peak = _in_window(h, s.peak_start, s.peak_end)
+
+    if snap.grid_power is None:
+        budget, reason = s.smooth_budget, BudgetReason.GRID_UNKNOWN
+        warnings.append("Grid power unknown: smooth budget only")
+    elif not peak or preheat:
+        budget, reason = s.full_budget, BudgetReason.OFF_PEAK
+    elif max_gap >= s.catch_up_gap or ((snap.radiators_power or 0.0) > s.smooth_budget and max_gap > 0):
+        # Catch-up: a room is far below its target; keep the full budget until
+        # every room has reached its target (radiators already above smooth).
+        budget, reason = s.full_budget, BudgetReason.CATCH_UP
+    else:
+        budget, reason = s.smooth_budget, BudgetReason.SMOOTH
+
+    if solar_on and reason in (BudgetReason.SMOOTH, BudgetReason.CATCH_UP):
+        solar_budget = min(surplus, s.full_budget)
+        if solar_budget > budget:
+            budget, reason = solar_budget, BudgetReason.SOLAR
+
+    # --- Max power published to VTherm ------------------------------------
+    # VTherm sheds radiators when (house power + radiator power) > max power.
+    # max power = what the house uses WITHOUT the radiators + radiator budget,
+    # never above the overload limit (contract / breaker protection).
+    if snap.grid_power is None or snap.radiators_power is None:
+        # Without both measures the house load is a guess: use the fallback.
+        if snap.radiators_power is None:
+            warnings.append("Radiators power unknown: assumed house load used")
+        base_load = None
+        max_power = min(s.base_load_fallback + budget, s.overload_limit)
+    else:
+        base_load = max(0.0, snap.grid_power - snap.radiators_power)
+        max_power = min(base_load + budget, s.overload_limit)
+
+    return Plan(
+        zones=zones,
+        heating_budget=round(budget),
+        budget_reason=reason,
+        max_power=round(max_power),
+        base_load=None if base_load is None else round(base_load),
+        red_now=red_now,
+        preheat=preheat,
+        solar_surplus=round(surplus),
+        warnings=warnings,
+    )

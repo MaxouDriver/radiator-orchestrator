@@ -1,0 +1,81 @@
+# Réglages
+
+Tous les réglages courants sont des **entités** : ils se changent depuis un
+tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
+
+## Appareil « Radiator Orchestrator » (le hub)
+
+### Contrôle
+
+| Entité | Rôle | Défaut |
+| --- | --- | --- |
+| `switch` Appliquer aux thermostats | Off = observation : calcule sans rien envoyer | off |
+| `select` Mode | Normal / Absent | Normal |
+| `datetime` Absent jusqu'au | Retour automatique en Normal à cette heure | vide |
+
+### Capteurs (lecture)
+
+| Entité | Contenu |
+| --- | --- |
+| Puissance max pour Versatile Thermostat | À donner à VTherm comme capteur de puissance max |
+| Budget radiateurs | Budget en W ; attributs : raison, jour rouge, préchauffage, surplus solaire |
+| Synthèse | Une ligne lisible ; attributs : alertes, dernières actions |
+| Consommation hors radiateurs | Désactivée par défaut, utile pour vérifier le calcul |
+
+### Réglages (catégorie configuration)
+
+| Entité | Défaut | Sens |
+| --- | --- | --- |
+| Budget complet | 3500 W | Heures creuses, préchauffage, rattrapage |
+| Budget lissé (heures pleines) | 1000 W | 6h-22h hors rattrapage |
+| Limite de surcharge | 5200 W | Jamais dépassée par la puissance max |
+| Consommation supposée si réseau inconnu | 1500 W | Repli |
+| Température absence | 12,5 °C | Mode Absent |
+| Réduit de nuit | 2 °C | |
+| Début / fin de nuit | 20 h / 5 h | Ignorés si un planning confort est configuré |
+| Décalage jour rouge Tempo | 2,5 °C | Baisse en pointe rouge, hausse en préchauffage |
+| Marge priorité PAC | 1 °C | Quand la source prioritaire est active |
+| Écart de rattrapage | 0,5 °C | Déclenche le budget complet en journée |
+| Plancher hors-gel | 10 °C | Aucune consigne en dessous |
+| Bonus solaire | 1 °C | Hausse quand le soleil chauffe gratuitement |
+| Surplus solaire minimum | 300 W | En dessous, le solaire est ignoré |
+| Durée de respect d'un réglage manuel | 2 h | |
+| Économie Tempo | on | Off = Tempo ignoré |
+| Priorité solaire | off | |
+
+## Appareil par pièce (zone)
+
+| Entité | Rôle |
+| --- | --- |
+| `number` Consigne confort | La température voulue en temps normal |
+| `switch` Pilotage actif | Off = l'orchestrateur laisse ce thermostat tranquille |
+| `sensor` Consigne effective | Ce qui est envoyé au VTherm ; attributs : composantes, écart, en attente |
+| `sensor` Raison | Le pourquoi, en une ligne |
+
+## Options de l'intégration (capteurs lus)
+
+*Paramètres → Appareils et services → Radiator Orchestrator → Configurer.*
+
+| Option | Obligatoire | Exemple chez Maxime |
+| --- | --- | --- |
+| Puissance réseau (+ soutirage, − injection) | oui | `sensor.grid_power` |
+| Puissance totale des radiateurs | conseillé | `sensor.radiators_power` |
+| Couleur Tempo du jour / de demain | conseillé | `input_select.tempo_today` / `tempo_tomorrow` |
+| Planning confort | non | une entité `schedule` |
+| Source de chaleur prioritaire active | non | un `binary_sensor` template « PAC en marche » |
+| Tendance de température | non (solaire) | `sensor.perte_par_heure` |
+
+Couleurs Tempo acceptées : `Blue/White/Red`, `bleu/blanc/rouge`, `1/2/3`,
+`TEMPO_BLEU/...` (majuscules indifférentes).
+
+## Options d'une zone
+
+*Ajouter une zone* ou ⋮ → *Reconfigurer* sur la zone.
+
+| Option | Sens |
+| --- | --- |
+| Nom de la pièce | |
+| Versatile Thermostat de la pièce | L'entité `climate` VTherm à piloter |
+| Sonde de la pièce | Facultatif. Si renseignée, sa fraîcheur est vérifiée (alerte au-delà d'1 h sans nouvelle valeur) |
+| Puissance du radiateur | Pour le calcul solaire |
+| Fin du réduit de nuit en avance | Minutes, pour un radiateur à inertie |
