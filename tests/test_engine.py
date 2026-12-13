@@ -16,6 +16,7 @@ from ro_engine import (
     TempoColor,
     ZoneInput,
     compute,
+    requested_target,
     tempo_state,
 )
 
@@ -276,3 +277,26 @@ def test_midnight_is_night_and_off_peak():
     plan = compute(snap(at(2026, 12, 8, 0, 0)), S)
     assert target(plan, "bureau") == 17.0
     assert plan.budget_reason == BudgetReason.OFF_PEAK
+
+
+# --- reading a thermostat's target --------------------------------------------
+
+
+def test_shed_radiator_keeps_the_target_it_was_asked_for():
+    # VTherm shedding: it shows 13 °C (preset "power") but was asked for 18.5.
+    shed = {
+        "temperature": 13,
+        "preset_mode": "power",
+        "requested_state": {"hvac_mode": "heat", "target_temperature": 18.5, "preset": "none"},
+    }
+    assert requested_target(shed) == 18.5
+
+
+def test_plain_climate_falls_back_to_its_temperature():
+    assert requested_target({"temperature": 19}) == 19.0
+
+
+def test_missing_or_broken_target_reads_as_none():
+    assert requested_target({}) is None
+    assert requested_target({"temperature": "n/a"}) is None
+    assert requested_target({"requested_state": None, "temperature": 20}) == 20.0

@@ -17,9 +17,30 @@ Division of work with Versatile Thermostat (VTherm):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
+
+
+def requested_target(attributes: Mapping[str, Any]) -> float | None:
+    """Target a thermostat was asked for, ignoring VTherm's own overrides.
+
+    While VTherm sheds a radiator (preset "power") or applies its safety or
+    window logic, the ``temperature`` attribute shows the temporary value
+    (e.g. 13 °C), not the one the orchestrator set. VTherm keeps the asked-for
+    value in ``requested_state``; read that first so a shed is neither taken
+    for a manual change nor "corrected" every minute.
+    """
+    requested = attributes.get("requested_state")
+    value = requested.get("target_temperature") if isinstance(requested, Mapping) else None
+    if value is None:
+        value = attributes.get("temperature")
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class TempoColor(StrEnum):

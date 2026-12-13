@@ -50,7 +50,16 @@ from .const import (
     TEMPO_ALIASES,
     TICK_SECONDS,
 )
-from .engine import Mode, Plan, Settings, Snapshot, TempoColor, ZoneInput, compute
+from .engine import (
+    Mode,
+    Plan,
+    Settings,
+    Snapshot,
+    TempoColor,
+    ZoneInput,
+    compute,
+    requested_target,
+)
 
 BAD_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, None, "")
 
@@ -177,7 +186,9 @@ class Controller:
         old: State | None = event.data.get("old_state")
         if new is None or old is None:
             return
-        if new.attributes.get(ATTR_TEMPERATURE) == old.attributes.get(ATTR_TEMPERATURE):
+        # Compare what was asked for, not what VTherm applies: a shed or a
+        # safety override changes ``temperature`` without anyone touching it.
+        if requested_target(new.attributes) == requested_target(old.attributes):
             return
         if new.context.id in self._our_contexts:
             return
@@ -311,12 +322,9 @@ class Controller:
             st = self._state(zone.climate)
             if st is None or st.state != HVACMode.HEAT:
                 continue  # VTherm off or unavailable: leave it alone
-            current = st.attributes.get(ATTR_TEMPERATURE)
-            try:
-                if current is not None and abs(float(current) - zp.target) < TARGET_TOLERANCE:
-                    continue
-            except (TypeError, ValueError):
-                pass
+            current = requested_target(st.attributes)
+            if current is not None and abs(current - zp.target) < TARGET_TOLERANCE:
+                continue
             ctx = Context()
             self._our_contexts.add(ctx.id)
             if len(self._our_contexts) > 200:
