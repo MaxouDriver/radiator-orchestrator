@@ -35,7 +35,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Début / fin de nuit | 20 h / 5 h | Ignorés si un planning confort est configuré |
 | Décalage jour rouge Tempo | 2,5 °C | Baisse en pointe rouge, hausse en préchauffage |
 | Marge priorité PAC | 1 °C | Quand la source prioritaire est active |
-| Écart de rattrapage | 0,5 °C | Déclenche le budget complet en journée |
+| Écart de rattrapage | 0,5 °C | Déclenche le budget complet en journée, s'il dure 5 minutes (une seule mesure basse du capteur ne suffit pas) |
 | Plancher hors-gel | 10 °C | Aucune consigne en dessous |
 | Bonus solaire | 1 °C | Hausse quand le soleil chauffe gratuitement |
 | Surplus solaire minimum | 300 W | En dessous, le solaire est ignoré |

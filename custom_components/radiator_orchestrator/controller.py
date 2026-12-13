@@ -310,6 +310,7 @@ class Controller:
             catch_up_running=(
                 self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
             ),
+            catch_up_gap_since=self.plan.catch_up_gap_since if self.plan else None,
         )
 
     # ------------------------------------------------------------------- run

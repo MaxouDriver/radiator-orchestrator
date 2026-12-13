@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -83,6 +83,10 @@ class Settings:
     tempo_offset: float = 2.5
     primary_heat_margin: float = 1.0
     catch_up_gap: float = 0.5
+    # Minutes the catch-up gap must last before the full budget opens. The
+    # corridor sensor flickers every few seconds; the old automation only
+    # looked every 5 minutes, so a single low reading never opened it.
+    catch_up_confirm_minutes: float = 5.0
     frost_floor: float = 10.0
     solar_max_boost: float = 1.0
     # Switches
@@ -132,6 +136,9 @@ class Snapshot:
     # The previous run was in catch-up. Catch-up then lasts until every room
     # has reached its target, as the old automation did once its boost began.
     catch_up_running: bool = False
+    # Since when the catch-up gap has been seen without a break (from the
+    # previous plan). None = not seen at the previous run.
+    catch_up_gap_since: datetime | None = None
 
 
 @dataclass
@@ -160,6 +167,8 @@ class Plan:
     preheat: bool
     solar_surplus: float
     warnings: list[str] = field(default_factory=list)
+    # Since when the catch-up gap has lasted (passed back in the next snapshot).
+    catch_up_gap_since: datetime | None = None
 
     @property
     def summary(self) -> str:
@@ -314,6 +323,12 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
     active = [z for z in zones if not z.held and z.gap is not None and z.zone_id not in off]
     max_gap = max((z.gap for z in active), default=0.0)
     peak = _in_window(h, s.peak_start, s.peak_end)
+    # A room far below its target must stay there for a few minutes before it
+    # counts: one low reading of a noisy sensor must not open the full budget.
+    gap_since = (snap.catch_up_gap_since or snap.now) if max_gap >= s.catch_up_gap else None
+    gap_confirmed = gap_since is not None and (
+        snap.now - gap_since >= timedelta(minutes=s.catch_up_confirm_minutes)
+    )
 
     # Battery charging from the grid comes off the full budget, and the smooth
     # budget never exceeds what is left (as the old automation did).
@@ -326,7 +341,7 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         warnings.append("Grid power unknown: smooth budget only")
     elif not peak or preheat:
         budget, reason = full, BudgetReason.OFF_PEAK
-    elif max_gap >= s.catch_up_gap or (snap.catch_up_running and max_gap > 0):
+    elif gap_confirmed or (snap.catch_up_running and max_gap > 0):
         # Catch-up: a room is far below its target; keep the full budget until
         # every room has reached its target. The latch follows the previous
         # run, not the measured radiator power: VTherm cycles radiators on and
@@ -365,4 +380,5 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         preheat=preheat,
         solar_surplus=round(surplus),
         warnings=warnings,
+        catch_up_gap_since=gap_since,
     )

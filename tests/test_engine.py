@@ -157,7 +157,8 @@ def test_off_peak_full_budget():
 
 
 def test_catch_up_when_room_far_below_target():
-    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.4)), S)
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.4),
+                        catch_up_gap_since=at(2026, 12, 7, 13, 55)), S)
     assert plan.budget_reason == BudgetReason.CATCH_UP
     assert plan.heating_budget == 3500
 
@@ -362,7 +363,8 @@ def test_battery_charging_from_grid_comes_off_the_full_budget_off_peak():
 
 
 def test_battery_charging_from_grid_comes_off_catch_up_too():
-    p = compute(snap(at(2026, 12, 14, 14), zones=zones(18.0), battery_from_grid=3000.0), S)
+    p = compute(snap(at(2026, 12, 14, 14), zones=zones(18.0), battery_from_grid=3000.0,
+                     catch_up_gap_since=at(2026, 12, 14, 13, 50)), S)
     assert p.budget_reason == BudgetReason.CATCH_UP
     assert p.heating_budget == 500
 
@@ -381,3 +383,36 @@ def test_battery_charging_more_than_the_budget_leaves_nothing():
 def test_battery_discharging_reads_as_zero():
     p = compute(snap(at(2026, 12, 14, 23), battery_from_grid=-800.0), S)
     assert p.heating_budget == S.full_budget
+
+
+# --- catch-up needs a gap that lasts -------------------------------------------
+
+
+def test_one_low_reading_does_not_open_catch_up():
+    # Seen live on 2026-12-13 16:16: the corridor sensor read 18.0 °C for 5 s
+    # (target 18.5, real temperature about 18.15) and opened 3500 W at once.
+    p = compute(snap(at(2026, 12, 13, 16, 16), zones=zones(18.4)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.heating_budget == S.smooth_budget
+    assert p.catch_up_gap_since == at(2026, 12, 13, 16, 16)
+
+
+def test_gap_seen_for_less_than_five_minutes_stays_smooth():
+    p = compute(snap(at(2026, 12, 13, 16, 20), zones=zones(18.4),
+                     catch_up_gap_since=at(2026, 12, 13, 16, 16)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.catch_up_gap_since == at(2026, 12, 13, 16, 16)
+
+
+def test_gap_that_lasts_five_minutes_opens_catch_up():
+    p = compute(snap(at(2026, 12, 13, 16, 21), zones=zones(18.4),
+                     catch_up_gap_since=at(2026, 12, 13, 16, 16)), S)
+    assert p.budget_reason == BudgetReason.CATCH_UP
+    assert p.heating_budget == S.full_budget
+
+
+def test_gap_that_closes_starts_the_wait_again():
+    p = compute(snap(at(2026, 12, 13, 16, 17), zones=zones(18.7),
+                     catch_up_gap_since=at(2026, 12, 13, 16, 16)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.catch_up_gap_since is None

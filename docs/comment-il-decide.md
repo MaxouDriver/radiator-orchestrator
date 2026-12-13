@@ -37,7 +37,7 @@ pièce peut finir sa nuit en avance (réglage de la zone, utile pour un radiateu
 | Situation | Budget |
 | --- | --- |
 | Heures creuses (22h-6h) ou préchauffage | budget complet (3500 W) |
-| Une pièce à 0,5 °C ou plus sous sa consigne | budget complet (rattrapage), jusqu'à ce que toutes les pièces atteignent leur consigne |
+| Une pièce à 0,5 °C ou plus sous sa consigne pendant 5 minutes | budget complet (rattrapage), jusqu'à ce que toutes les pièces atteignent leur consigne |
 | Sinon, heures pleines | budget lissé (1000 W) |
 | Priorité solaire et surplus plus grand que ce budget | le surplus |
 | Puissance réseau inconnue ou figée (> 5 min) | budget lissé, avec alerte |
