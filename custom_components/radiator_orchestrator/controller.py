@@ -8,7 +8,7 @@ they show what the controller computed (sensors) or feed it settings
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.climate import ATTR_TEMPERATURE, HVACMode
@@ -59,6 +59,7 @@ from .engine import (
     Snapshot,
     TempoColor,
     ZoneInput,
+    calendar_tempo,
     compute,
     requested_target,
 )
@@ -239,11 +240,21 @@ class Controller:
         except ValueError:
             return None
 
-    def _tempo(self, entity_id: str | None) -> TempoColor:
+    def _tempo(self, entity_id: str | None) -> tuple[TempoColor, date | None]:
+        """The sensor's colour, and the day it applies to when it says so."""
         st = self._state(entity_id)
         if st is None:
-            return TempoColor.UNKNOWN
-        return TempoColor(TEMPO_ALIASES.get(st.state.strip().lower(), "unknown"))
+            return TempoColor.UNKNOWN, None
+        colour = TempoColor(TEMPO_ALIASES.get(st.state.strip().lower(), "unknown"))
+        day = dt_util.parse_date(str(st.attributes.get("date") or ""))
+        return colour, day
+
+    def _tempo_days(self, now: datetime) -> tuple[TempoColor, TempoColor]:
+        return calendar_tempo(
+            now.date(),
+            self._tempo(self.conf.get(CONF_TEMPO_TODAY)),
+            self._tempo(self.conf.get(CONF_TEMPO_TOMORROW)),
+        )
 
     def _zone_input(self, zone: ZoneConfig) -> ZoneInput:
         rt = self.runtime[zone.zone_id]
@@ -295,12 +306,14 @@ class Controller:
 
     def snapshot(self) -> Snapshot:
         radiators = self._float(self.conf.get(CONF_RADIATORS_POWER))
+        now = dt_util.now()
+        tempo_today, tempo_tomorrow = self._tempo_days(now)
         return Snapshot(
-            now=dt_util.now(),
+            now=now,
             zones=tuple(self._zone_input(z) for z in self.zones.values()),
             mode=Mode.AWAY if self.state.mode == MODE_AWAY else Mode.NORMAL,
-            tempo_today=self._tempo(self.conf.get(CONF_TEMPO_TODAY)),
-            tempo_tomorrow=self._tempo(self.conf.get(CONF_TEMPO_TOMORROW)),
+            tempo_today=tempo_today,
+            tempo_tomorrow=tempo_tomorrow,
             grid_power=self._float(self.conf.get(CONF_GRID_POWER), GRID_STALE_MINUTES),
             radiators_power=radiators,
             primary_heat_active=self._primary_heat(),

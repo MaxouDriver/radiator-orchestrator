@@ -81,6 +81,13 @@ une entité vraie tant que la pompe a le droit de chauffer, par exemple :
 Couleurs Tempo acceptées : `Blue/White/Red`, `bleu/blanc/rouge`, `1/2/3`,
 `TEMPO_BLEU/...` (majuscules indifférentes).
 
+Si les capteurs Tempo donnent la date de leur couleur (attribut `date`, comme
+[Jour Tempo](https://github.com/jourtempo/ha-jourtempo)), l'orchestrateur range
+chaque couleur sur son jour calendaire. C'est nécessaire pour les intégrations
+qui suivent le jour Tempo de 6 h à 6 h : entre minuit et 6 h, leur « aujourd'hui »
+est encore la couleur de la veille. Sans attribut `date`, les deux capteurs sont
+lus comme « aujourd'hui » et « demain » du calendrier.
+
 ## Options d'une zone
 
 *Ajouter une zone* ou ⋮ → *Reconfigurer* sur la zone.

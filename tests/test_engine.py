@@ -416,3 +416,52 @@ def test_gap_that_closes_starts_the_wait_again():
                      catch_up_gap_since=at(2026, 12, 13, 16, 16)), S)
     assert p.budget_reason == BudgetReason.SMOOTH
     assert p.catch_up_gap_since is None
+
+
+# ---------------------------------------------------------------------------
+# Tempo colours with dates (integrations that follow the 06:00-06:00 Tempo day)
+# ---------------------------------------------------------------------------
+
+from datetime import date  # noqa: E402
+
+from ro_engine import calendar_tempo  # noqa: E402
+
+B, W, R, U = TempoColor.BLUE, TempoColor.WHITE, TempoColor.RED, TempoColor.UNKNOWN
+
+
+def test_tempo_without_dates_is_read_as_calendar_days():
+    assert calendar_tempo(date(2026, 12, 14), (B, None), (R, None)) == (B, R)
+
+
+def test_tempo_day_sensor_before_6am_is_realigned():
+    # 03:00 on the 15th, a red day: the sensor still shows the 14th as "today"
+    # and the 15th as "tomorrow". The 15th is today on the calendar.
+    today, tomorrow = calendar_tempo(
+        date(2026, 12, 15), (B, date(2026, 12, 14)), (R, date(2026, 12, 15))
+    )
+    assert (today, tomorrow) == (R, U)
+
+
+def test_night_before_red_day_preheats_with_tempo_day_sensor():
+    # Same night: once realigned, 03:00 is the cheap end of the night before
+    # the red peak, so pre-heating must be on.
+    today, tomorrow = calendar_tempo(
+        date(2026, 12, 15), (B, date(2026, 12, 14)), (R, date(2026, 12, 15))
+    )
+    assert tempo_state(at(2026, 12, 15, 3), S, today, tomorrow) == (False, True)
+
+
+def test_night_after_red_day_does_not_preheat():
+    # 03:00 on the 16th after a red 15th: the sensor's "today" is still the red
+    # 15th. Read raw it would pre-heat; realigned it must not.
+    today, tomorrow = calendar_tempo(
+        date(2026, 12, 16), (R, date(2026, 12, 15)), (B, date(2026, 12, 16))
+    )
+    assert tempo_state(at(2026, 12, 16, 3), S, today, tomorrow) == (False, False)
+
+
+def test_tempo_with_dates_in_the_day_is_unchanged():
+    today, tomorrow = calendar_tempo(
+        date(2026, 12, 14), (B, date(2026, 12, 14)), (R, date(2026, 12, 15))
+    )
+    assert (today, tomorrow) == (B, R)

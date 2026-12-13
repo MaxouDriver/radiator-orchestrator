@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -213,6 +213,30 @@ def tempo_state(now: datetime, s: Settings, today: TempoColor, tomorrow: TempoCo
         h < s.peak_start and today == TempoColor.RED
     )
     return red_now, preheat
+
+
+def calendar_tempo(
+    calendar_day: date,
+    today: tuple[TempoColor, date | None],
+    tomorrow: tuple[TempoColor, date | None],
+) -> tuple[TempoColor, TempoColor]:
+    """Return the colours of ``calendar_day`` and the day after it.
+
+    Each input is a sensor's colour with the date it applies to, when the
+    sensor gives one (a ``date`` attribute). Some integrations follow the
+    Tempo day, 06:00 to 06:00: between midnight and 06:00 their "today" is
+    still yesterday's colour and their "tomorrow" is today's. The dates put
+    each colour back on its calendar day. Without dates the sensors are taken
+    as calendar days, as before. A day no sensor covers is unknown.
+    """
+    if today[1] is None and tomorrow[1] is None:
+        return today[0], tomorrow[0]
+    by_day = {d: c for c, d in (today, tomorrow) if d is not None}
+    next_day = calendar_day + timedelta(days=1)
+    return (
+        by_day.get(calendar_day, TempoColor.UNKNOWN),
+        by_day.get(next_day, TempoColor.UNKNOWN),
+    )
 
 
 # ---------------------------------------------------------------------------
