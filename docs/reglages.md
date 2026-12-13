@@ -62,8 +62,20 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Puissance totale des radiateurs | conseillé | `sensor.radiators_power` |
 | Couleur Tempo du jour / de demain | conseillé | `input_select.tempo_today` / `tempo_tomorrow` |
 | Planning confort | non | une entité `schedule` |
-| Source de chaleur prioritaire active | non | un `binary_sensor` template « PAC en marche » |
+| Source de chaleur prioritaire active | non | un `binary_sensor` template « PAC autorisée » (voir ci-dessous) |
 | Tendance de température | non (solaire) | `sensor.perte_par_heure` |
+
+**Source prioritaire : « autorisée », pas « en marche ».** La pompe à chaleur
+s'arrête dès qu'elle atteint sa consigne + 0,5 °C. Si l'entité suit son état
+(`climate` en `heat`), la marge disparaît à chaque pause et les radiateurs
+prennent le relais, ce que la marge doit justement empêcher. Donner plutôt
+une entité vraie tant que la pompe a le droit de chauffer, par exemple :
+
+```jinja
+{{ is_state('input_boolean.auto_heating', 'on')
+   and states('climate.home_climate') not in ['unavailable', 'unknown']
+   and today_at('05:00') <= now() < today_at('21:00') }}
+```
 
 Couleurs Tempo acceptées : `Blue/White/Red`, `bleu/blanc/rouge`, `1/2/3`,
 `TEMPO_BLEU/...` (majuscules indifférentes).

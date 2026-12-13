@@ -300,3 +300,41 @@ def test_missing_or_broken_target_reads_as_none():
     assert requested_target({}) is None
     assert requested_target({"temperature": "n/a"}) is None
     assert requested_target({"requested_state": None, "temperature": 20}) == 20.0
+
+
+# --- catch-up latch and thermostats that are off ------------------------------
+
+
+def test_catch_up_keeps_running_until_every_room_reaches_its_target():
+    # 14:00, the house was 0.6 °C below: catch-up began. It is now 0.2 °C below
+    # and VTherm happens to have only one radiator on at this instant.
+    p = compute(
+        snap(at(2026, 12, 14, 14), zones=zones(temp=18.8), radiators_power=1000.0,
+             catch_up_running=True),
+        S,
+    )
+    assert p.budget_reason == BudgetReason.CATCH_UP
+    assert p.heating_budget == S.full_budget
+
+
+def test_catch_up_ends_once_every_room_has_reached_its_target():
+    p = compute(
+        snap(at(2026, 12, 14, 14), zones=zones(temp=19.0), radiators_power=1000.0,
+             catch_up_running=True),
+        S,
+    )
+    assert p.budget_reason == BudgetReason.SMOOTH
+
+
+def test_small_gap_without_a_running_catch_up_stays_smooth():
+    p = compute(snap(at(2026, 12, 14, 14), zones=zones(temp=18.8), radiators_power=0.0), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+
+
+def test_a_cold_room_whose_thermostat_is_off_does_not_open_catch_up():
+    # Cuisine's VTherm is off and the room is cold: the others must not get
+    # the full budget in peak hours because of it.
+    z = list(zones(temp=19.0))
+    z[1] = ZoneInput("cuisine", "Cuisine", 19.0, 1000, 15.0, thermostat_off=True)
+    p = compute(snap(at(2026, 12, 14, 14), zones=tuple(z)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH

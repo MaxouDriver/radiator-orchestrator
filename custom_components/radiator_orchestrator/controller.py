@@ -51,6 +51,7 @@ from .const import (
     TICK_SECONDS,
 )
 from .engine import (
+    BudgetReason,
     Mode,
     Plan,
     Settings,
@@ -186,9 +187,16 @@ class Controller:
         old: State | None = event.data.get("old_state")
         if new is None or old is None:
             return
+        # A reload or a radio drop passes through unavailable: nobody touched
+        # the target, so it must not put the room on hold.
+        if new.state in BAD_STATES or old.state in BAD_STATES:
+            return
+        before, after = requested_target(old.attributes), requested_target(new.attributes)
+        if before is None or after is None:
+            return
         # Compare what was asked for, not what VTherm applies: a shed or a
         # safety override changes ``temperature`` without anyone touching it.
-        if requested_target(new.attributes) == requested_target(old.attributes):
+        if before == after:
             return
         if new.context.id in self._our_contexts:
             return
@@ -263,7 +271,12 @@ class Controller:
             temperature_stale=stale,
             night_lead_minutes=zone.night_lead,
             held=held,
+            thermostat_off=self._thermostat_off(zone),
         )
+
+    def _thermostat_off(self, zone: ZoneConfig) -> bool:
+        st = self._state(zone.climate)
+        return st is None or st.state != HVACMode.HEAT
 
     def _primary_heat(self) -> bool:
         st = self._state(self.conf.get(CONF_PRIMARY_HEAT))
@@ -291,6 +304,9 @@ class Controller:
             primary_heat_active=self._primary_heat(),
             night_from_schedule=self._night_from_schedule(),
             temperature_trend=self._float(self.conf.get(CONF_TREND)),
+            catch_up_running=(
+                self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
+            ),
         )
 
     # ------------------------------------------------------------------- run

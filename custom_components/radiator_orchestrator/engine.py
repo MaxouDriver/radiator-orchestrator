@@ -104,6 +104,9 @@ class ZoneInput:
     night_lead_minutes: int = 0
     # Zone is excluded from orchestration (manual hold or switched off).
     held: bool = False
+    # Its thermostat is not heating (VTherm off or unavailable): it cannot use
+    # the budget, so it must not open the catch-up budget for the others.
+    thermostat_off: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,6 +126,9 @@ class Snapshot:
     night_from_schedule: bool | None = None
     # Indoor temperature trend, °C per hour (negative = house cooling down).
     temperature_trend: float | None = None
+    # The previous run was in catch-up. Catch-up then lasts until every room
+    # has reached its target, as the old automation did once its boost began.
+    catch_up_running: bool = False
 
 
 @dataclass
@@ -301,7 +307,8 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
 
     # --- Heating budget --------------------------------------------------
     h = _hour_float(snap.now)
-    active = [z for z in zones if not z.held and z.gap is not None]
+    off = {z.zone_id for z in snap.zones if z.thermostat_off}
+    active = [z for z in zones if not z.held and z.gap is not None and z.zone_id not in off]
     max_gap = max((z.gap for z in active), default=0.0)
     peak = _in_window(h, s.peak_start, s.peak_end)
 
@@ -310,9 +317,14 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         warnings.append("Grid power unknown: smooth budget only")
     elif not peak or preheat:
         budget, reason = s.full_budget, BudgetReason.OFF_PEAK
-    elif max_gap >= s.catch_up_gap or ((snap.radiators_power or 0.0) > s.smooth_budget and max_gap > 0):
+    elif max_gap >= s.catch_up_gap or (
+        (snap.catch_up_running or (snap.radiators_power or 0.0) > s.smooth_budget)
+        and max_gap > 0
+    ):
         # Catch-up: a room is far below its target; keep the full budget until
-        # every room has reached its target (radiators already above smooth).
+        # every room has reached its target. The latch follows the previous
+        # run, not the measured power: VTherm cycles radiators on and off, so
+        # the radiators are rarely all on at the instant of a run.
         budget, reason = s.full_budget, BudgetReason.CATCH_UP
     else:
         budget, reason = s.smooth_budget, BudgetReason.SMOOTH
