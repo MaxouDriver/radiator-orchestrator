@@ -26,6 +26,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_BATTERY_GRID,
     CONF_CLIMATE,
     CONF_COMFORT_SCHEDULE,
     CONF_GRID_POWER,
@@ -304,6 +305,8 @@ class Controller:
             primary_heat_active=self._primary_heat(),
             night_from_schedule=self._night_from_schedule(),
             temperature_trend=self._float(self.conf.get(CONF_TREND)),
+            # Unknown or unavailable reads as 0, as the old automation did.
+            battery_from_grid=self._float(self.conf.get(CONF_BATTERY_GRID)) or 0.0,
             catch_up_running=(
                 self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
             ),

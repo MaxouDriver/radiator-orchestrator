@@ -349,3 +349,35 @@ def test_a_cold_room_whose_thermostat_is_off_does_not_open_catch_up():
     z[1] = ZoneInput("cuisine", "Cuisine", 19.0, 1000, 15.0, thermostat_off=True)
     p = compute(snap(at(2026, 12, 14, 14), zones=tuple(z)), S)
     assert p.budget_reason == BudgetReason.SMOOTH
+
+
+# --- home battery charging from the grid ---------------------------------------
+
+
+def test_battery_charging_from_grid_comes_off_the_full_budget_off_peak():
+    # 23:00, battery charging at 1200 W from the grid: radiators get 2300 W.
+    p = compute(snap(at(2026, 12, 14, 23), radiators_power=0.0, battery_from_grid=1200.0), S)
+    assert p.budget_reason == BudgetReason.OFF_PEAK
+    assert p.heating_budget == 2300
+
+
+def test_battery_charging_from_grid_comes_off_catch_up_too():
+    p = compute(snap(at(2026, 12, 14, 14), zones=zones(18.0), battery_from_grid=3000.0), S)
+    assert p.budget_reason == BudgetReason.CATCH_UP
+    assert p.heating_budget == 500
+
+
+def test_smooth_budget_never_exceeds_what_the_battery_leaves():
+    p = compute(snap(at(2026, 12, 14, 14), battery_from_grid=3000.0), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.heating_budget == 500
+
+
+def test_battery_charging_more_than_the_budget_leaves_nothing():
+    p = compute(snap(at(2026, 12, 14, 23), battery_from_grid=5000.0), S)
+    assert p.heating_budget == 0
+
+
+def test_battery_discharging_reads_as_zero():
+    p = compute(snap(at(2026, 12, 14, 23), battery_from_grid=-800.0), S)
+    assert p.heating_budget == S.full_budget

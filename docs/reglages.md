@@ -64,6 +64,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Planning confort | non | une entité `schedule` |
 | Source de chaleur prioritaire active | non | un `binary_sensor` template « PAC autorisée » (voir ci-dessous) |
 | Tendance de température | non (solaire) | `sensor.perte_par_heure` |
+| Batterie en charge depuis le réseau | conseillé si batterie | `sensor.battery_power_from_grid` |
 
 **Source prioritaire : « autorisée », pas « en marche ».** La pompe à chaleur
 s'arrête dès qu'elle atteint sa consigne + 0,5 °C. Si l'entité suit son état

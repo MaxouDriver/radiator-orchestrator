@@ -11,7 +11,8 @@
           "tempo_tomorrow_entity": "Tempo colour tomorrow",
           "comfort_schedule_entity": "Comfort schedule (off = night setback)",
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
-          "temperature_trend_entity": "Indoor temperature trend (°C/h)"
+          "temperature_trend_entity": "Indoor temperature trend (°C/h)",
+          "battery_grid_power_entity": "Home battery charging from the grid (W)"
         }
       }
     }
@@ -27,7 +28,8 @@
           "tempo_tomorrow_entity": "Tempo colour tomorrow",
           "comfort_schedule_entity": "Comfort schedule (off = night setback)",
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
-          "temperature_trend_entity": "Indoor temperature trend (°C/h)"
+          "temperature_trend_entity": "Indoor temperature trend (°C/h)",
+          "battery_grid_power_entity": "Home battery charging from the grid (W)"
         }
       }
     }

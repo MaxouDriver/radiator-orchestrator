@@ -19,6 +19,7 @@ CONF_TEMPO_TOMORROW = "tempo_tomorrow_entity"
 CONF_COMFORT_SCHEDULE = "comfort_schedule_entity"
 CONF_PRIMARY_HEAT = "primary_heat_entity"
 CONF_TREND = "temperature_trend_entity"
+CONF_BATTERY_GRID = "battery_grid_power_entity"
 
 # Zone (subentry) keys
 CONF_CLIMATE = "climate_entity"

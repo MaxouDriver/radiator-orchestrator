@@ -17,6 +17,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_BATTERY_GRID,
     CONF_CLIMATE,
     CONF_COMFORT_SCHEDULE,
     CONF_GRID_POWER,
@@ -58,6 +59,7 @@ def _hub_schema(defaults: dict[str, Any]) -> vol.Schema:
                 ["binary_sensor", "input_boolean", "switch", "climate"]
             ),
             opt(CONF_TREND): _entity(["sensor"]),
+            opt(CONF_BATTERY_GRID): _entity(["sensor"], "power"),
         }
     )
 

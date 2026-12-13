@@ -11,7 +11,8 @@
           "tempo_tomorrow_entity": "Couleur Tempo de demain",
           "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
-          "temperature_trend_entity": "Tendance de température intérieure (°C/h)"
+          "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
+          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)"
         }
       }
     }
@@ -27,7 +28,8 @@
           "tempo_tomorrow_entity": "Couleur Tempo de demain",
           "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
-          "temperature_trend_entity": "Tendance de température intérieure (°C/h)"
+          "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
+          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)"
         }
       }
     }

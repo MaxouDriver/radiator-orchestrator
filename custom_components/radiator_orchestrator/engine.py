@@ -126,6 +126,9 @@ class Snapshot:
     night_from_schedule: bool | None = None
     # Indoor temperature trend, °C per hour (negative = house cooling down).
     temperature_trend: float | None = None
+    # Power the home battery is charging from the grid, W (0 when it is not).
+    # It is taken off the full budget so the house stays under the contract.
+    battery_from_grid: float = 0.0
     # The previous run was in catch-up. Catch-up then lasts until every room
     # has reached its target, as the old automation did once its boost began.
     catch_up_running: bool = False
@@ -312,23 +315,29 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
     max_gap = max((z.gap for z in active), default=0.0)
     peak = _in_window(h, s.peak_start, s.peak_end)
 
+    # Battery charging from the grid comes off the full budget, and the smooth
+    # budget never exceeds what is left (as the old automation did).
+    battery = max(snap.battery_from_grid or 0.0, 0.0)
+    full = max(s.full_budget - battery, 0.0)
+    smooth = min(s.smooth_budget, full)
+
     if snap.grid_power is None:
-        budget, reason = s.smooth_budget, BudgetReason.GRID_UNKNOWN
+        budget, reason = smooth, BudgetReason.GRID_UNKNOWN
         warnings.append("Grid power unknown: smooth budget only")
     elif not peak or preheat:
-        budget, reason = s.full_budget, BudgetReason.OFF_PEAK
+        budget, reason = full, BudgetReason.OFF_PEAK
     elif max_gap >= s.catch_up_gap or (snap.catch_up_running and max_gap > 0):
         # Catch-up: a room is far below its target; keep the full budget until
         # every room has reached its target. The latch follows the previous
         # run, not the measured radiator power: VTherm cycles radiators on and
         # off (rarely all on at the instant of a run), and starts them all at
         # once after a restart, which must not open the full budget by itself.
-        budget, reason = s.full_budget, BudgetReason.CATCH_UP
+        budget, reason = full, BudgetReason.CATCH_UP
     else:
-        budget, reason = s.smooth_budget, BudgetReason.SMOOTH
+        budget, reason = smooth, BudgetReason.SMOOTH
 
     if solar_on and reason in (BudgetReason.SMOOTH, BudgetReason.CATCH_UP):
-        solar_budget = min(surplus, s.full_budget)
+        solar_budget = min(surplus, full)
         if solar_budget > budget:
             budget, reason = solar_budget, BudgetReason.SOLAR
 

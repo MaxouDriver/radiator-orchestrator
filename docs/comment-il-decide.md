@@ -57,9 +57,13 @@ consommation hors radiateurs = puissance réseau − puissance des radiateurs
 ```
 
 Ainsi les radiateurs, ensemble, ne dépassent pas le budget, et la maison
-entière ne dépasse jamais la limite de surcharge. La charge de la batterie
-depuis le réseau fait partie de la consommation hors radiateurs : elle réduit
-d'elle-même la place laissée aux radiateurs près de la limite.
+entière ne dépasse jamais la limite de surcharge.
+
+**Batterie.** Si l'entité « Batterie en charge depuis le réseau » est
+renseignée, sa puissance est retirée du budget complet (jamais en dessous de
+0), et le budget lissé ne dépasse jamais ce qui reste. Exemple : batterie à
+1200 W la nuit → radiateurs à 2300 W au lieu de 3500 W. Une entité inconnue
+ou une batterie qui se décharge compte pour 0.
 
 Si la puissance réseau est inconnue, on suppose une consommation hors
 radiateurs fixe (`Consommation supposée si réseau inconnu`, 1500 W).
