@@ -163,10 +163,21 @@ def test_catch_up_when_room_far_below_target():
 
 
 def test_catch_up_continues_until_target_reached():
-    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.8), radiators_power=2000, grid_power=2600), S)
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.8), radiators_power=2000, grid_power=2600,
+                        catch_up_running=True), S)
     assert plan.budget_reason == BudgetReason.CATCH_UP
-    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(19.1), radiators_power=2000, grid_power=2600), S)
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(19.1), radiators_power=2000, grid_power=2600,
+                        catch_up_running=True), S)
     assert plan.budget_reason == BudgetReason.SMOOTH
+
+
+def test_radiators_all_on_after_a_restart_do_not_start_a_catch_up():
+    # Seen live on 2026-12-13: after a restart VTherm starts every radiator
+    # at once (3.35 kW). A 0.25 °C gap must not turn that into a catch-up.
+    plan = compute(snap(at(2026, 12, 13, 12, 12), zones=zones(18.75), radiators_power=3354,
+                        grid_power=5137), S)
+    assert plan.budget_reason == BudgetReason.SMOOTH
+    assert plan.heating_budget == S.smooth_budget
 
 
 def test_max_power_is_base_load_plus_budget():

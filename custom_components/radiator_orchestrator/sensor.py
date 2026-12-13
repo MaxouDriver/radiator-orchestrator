@@ -43,7 +43,13 @@ class MaxPowerSensor(HubEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.controller.plan.max_power if self.controller.plan else None
+        if self.controller.plan is not None:
+            return self.controller.plan.max_power
+        # Before the first plan (startup grace), never leave VTherm without a
+        # limit: unknown means "no shedding" and every radiator would start at
+        # once. Publish a cautious figure: assumed house load + smooth budget.
+        s = self.controller.settings()
+        return round(min(s.base_load_fallback + s.smooth_budget, s.overload_limit))
 
 
 class BudgetSensor(HubEntity, SensorEntity):

@@ -317,14 +317,12 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         warnings.append("Grid power unknown: smooth budget only")
     elif not peak or preheat:
         budget, reason = s.full_budget, BudgetReason.OFF_PEAK
-    elif max_gap >= s.catch_up_gap or (
-        (snap.catch_up_running or (snap.radiators_power or 0.0) > s.smooth_budget)
-        and max_gap > 0
-    ):
+    elif max_gap >= s.catch_up_gap or (snap.catch_up_running and max_gap > 0):
         # Catch-up: a room is far below its target; keep the full budget until
         # every room has reached its target. The latch follows the previous
-        # run, not the measured power: VTherm cycles radiators on and off, so
-        # the radiators are rarely all on at the instant of a run.
+        # run, not the measured radiator power: VTherm cycles radiators on and
+        # off (rarely all on at the instant of a run), and starts them all at
+        # once after a restart, which must not open the full budget by itself.
         budget, reason = s.full_budget, BudgetReason.CATCH_UP
     else:
         budget, reason = s.smooth_budget, BudgetReason.SMOOTH
