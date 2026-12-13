@@ -117,6 +117,7 @@ class Controller:
         self.runtime: dict[str, ZoneRuntime] = {z: ZoneRuntime() for z in self.zones}
         self.state = ControllerState()
         self.plan: Plan | None = None
+        self.snap: Snapshot | None = None  # inputs of the last plan, for display
         self.last_run: datetime | None = None
         self.last_actions: list[str] = []
         self._ready = False
@@ -320,6 +321,7 @@ class Controller:
         snap = self.snapshot()
         plan = compute(snap, self.settings())
         self.plan = plan
+        self.snap = snap
         self.last_run = dt_util.utcnow()
         self._update_issues(plan)
         if self.state.apply:

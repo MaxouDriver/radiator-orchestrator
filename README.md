@@ -52,6 +52,39 @@ pièce, une synthèse lisible, un événement `radiator_orchestrator_decision`
 
 Prérequis : Home Assistant 2025.3 ou plus récent, Versatile Thermostat installé.
 
+## Carte de tableau de bord
+
+L'intégration fournit sa propre carte : rien à ajouter dans les ressources
+du tableau de bord. *Modifier le tableau de bord → Ajouter une carte →*
+chercher « Radiator Orchestrator », ou en YAML :
+
+```yaml
+type: custom:radiator-orchestrator-card
+```
+
+Elle réunit au même endroit :
+
+- le mode **À la maison / Absent**, avec un retour automatique en un geste
+  (ce soir, demain, dans 3 ou 7 jours, sans date) ;
+- la couleur **Tempo**, la période et la **puissance des radiateurs**
+  comparée au budget ;
+- **Toute la maison − / +** : décale la consigne confort de chaque pièce
+  pilotée de 0,5 °C ;
+- **une ligne par pièce** : consigne confort − / +, ce que fait le radiateur
+  (chauffe, à température, en attente car budget plein), la consigne
+  réellement envoyée et pourquoi (nuit, jour rouge...), et l'interrupteur
+  *Piloté*.
+
+La carte ne modifie que les entités de l'orchestrateur, jamais les
+thermostats eux-mêmes : changer une consigne directement sur un VTherm
+serait pris pour un réglage manuel.
+
+Options (facultatives) : `title` (défaut « Chauffage ») et `hub`, le nom
+de l'appareil hub s'il y en a plusieurs.
+
+Après une mise à jour de l'intégration, si l'ancienne carte reste affichée,
+rechargez la page (le navigateur la garde parfois en cache).
+
 ## Développement
 
 Le moteur de décision (`custom_components/radiator_orchestrator/engine.py`)

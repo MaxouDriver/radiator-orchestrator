@@ -18,7 +18,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Entité | Contenu |
 | --- | --- |
 | Puissance max pour Versatile Thermostat | À donner à VTherm comme capteur de puissance max |
-| Budget radiateurs | Budget en W ; attributs : raison, jour rouge, préchauffage, surplus solaire |
+| Budget radiateurs | Budget en W ; attributs : raison, jour rouge, préchauffage, surplus solaire, couleur Tempo du jour, puissance mesurée des radiateurs |
 | Synthèse | Une ligne lisible ; attributs : alertes, dernières actions |
 | Consommation hors radiateurs | Désactivée par défaut, utile pour vérifier le calcul |
 

@@ -69,11 +69,19 @@ class BudgetSensor(HubEntity, SensorEntity):
         p = self.controller.plan
         if p is None:
             return None
+        snap = self.controller.snap
         return {
             "reason": p.budget_reason.value,
             "red_day_peak": p.red_now,
             "preheat": p.preheat,
             "solar_surplus_w": p.solar_surplus,
+            # Inputs shown by the dashboard card next to the budget.
+            "tempo_today": snap.tempo_today.value if snap else None,
+            "radiators_power_w": (
+                round(snap.radiators_power)
+                if snap and snap.radiators_power is not None
+                else None
+            ),
         }
 
 
