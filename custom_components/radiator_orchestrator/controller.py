@@ -61,6 +61,7 @@ from .engine import (
     Plan,
     Settings,
     Snapshot,
+    power_share,
     TempoColor,
     ZoneInput,
     calendar_tempo,
@@ -80,6 +81,7 @@ WARMUP_END_GAP = 0.3
 # Radiators power not reported for this long while a thermostat is heating
 # is taken for a frozen sensor.
 RADIATORS_STALE_MINUTES = 15
+RADIATORS_FROZEN_BELOW = 100.0  # W
 # A weather entity is refreshed about hourly.
 WEATHER_STALE_MINUTES = 180
 
@@ -166,6 +168,9 @@ class Controller:
         self._warmup: Warmup | None = None
         # Morning warm-ups under way, saved so a restart does not undo them.
         self._saved_morning: dict[str, datetime] = {}
+        # Catch-up and overload-cut latches, saved for the same reason (a
+        # restart must neither lift a cut nor grant a fresh catch-up).
+        self._saved_latches: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ setup
 
@@ -174,6 +179,13 @@ class Controller:
         gain = stored.get("warmup_gain")
         self.warmup_gain = float(gain) if gain is not None else None
         self.warmup_history = list(stored.get("history", []))[-20:]
+        latches = stored.get("latches") or {}
+        for key in ("catch_up_since", "overload_cut_until"):
+            when = dt_util.parse_datetime(latches[key]) if latches.get(key) else None
+            if when is not None:
+                self._saved_latches[key] = when
+        if latches.get("catch_up_spent"):
+            self._saved_latches["catch_up_spent"] = True
         for zone_id, when in (stored.get("morning_started") or {}).items():
             began = dt_util.parse_datetime(when)
             if zone_id in self.zones and began is not None:
@@ -352,9 +364,8 @@ class Controller:
         entity_id = self.conf.get(CONF_OUTDOOR_TEMP)
         if entity_id and entity_id.startswith("weather."):
             st = self._state(entity_id)
-            if st is None or dt_util.utcnow() - st.last_updated > timedelta(
-                minutes=WEATHER_STALE_MINUTES
-            ):
+            seen = None if st is None else (getattr(st, "last_reported", None) or st.last_updated)
+            if seen is None or dt_util.utcnow() - seen > timedelta(minutes=WEATHER_STALE_MINUTES):
                 return None
             try:
                 return float(st.attributes.get("temperature"))
@@ -366,14 +377,16 @@ class Controller:
         """Measured radiators power, or None when the sensor looks frozen.
 
         A sum sensor only reports when a value changes, so age alone means
-        nothing while every radiator is idle. But if a thermostat is heating
-        (TPI on time above 0) and the sensor has not reported for a while, it
-        is stuck: trusting it would count the radiators in the house load.
+        nothing while the radiators hold steady. The dangerous case is a
+        reading stuck near 0 while a thermostat is heating (TPI on time above
+        0) for longer than a TPI cycle: the radiators would then be counted
+        in the house load and the budget would be too generous. A reading
+        stuck high only makes the budget stricter, so it is left alone.
         """
         entity_id = self.conf.get(CONF_RADIATORS_POWER)
         value = self._float(entity_id)
         st = self._state(entity_id)
-        if value is None or st is None:
+        if value is None or st is None or value >= RADIATORS_FROZEN_BELOW:
             return value
         seen = getattr(st, "last_reported", None) or st.last_updated
         if dt_util.utcnow() - seen <= timedelta(minutes=RADIATORS_STALE_MINUTES):
@@ -412,10 +425,19 @@ class Controller:
                 self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
             ),
             catch_up_gap_since=self.plan.catch_up_gap_since if self.plan else None,
-            catch_up_since=self.plan.catch_up_since if self.plan else None,
-            catch_up_spent=self.plan.catch_up_spent if self.plan else False,
+            catch_up_since=(
+                self.plan.catch_up_since if self.plan
+                else self._saved_latches.get("catch_up_since")
+            ),
+            catch_up_spent=(
+                self.plan.catch_up_spent if self.plan
+                else bool(self._saved_latches.get("catch_up_spent"))
+            ),
             overload_since=self.plan.overload_since if self.plan else None,
-            overload_cut_until=self.plan.overload_cut_until if self.plan else None,
+            overload_cut_until=(
+                self.plan.overload_cut_until if self.plan
+                else self._saved_latches.get("overload_cut_until")
+            ),
             outdoor_temperature=self._outdoor(),
             warmup_gain=self.warmup_gain,
             morning_started=(
@@ -436,8 +458,18 @@ class Controller:
         if self.state.apply:
             await self._apply(plan)
             self._learn_warmup(snap, plan)
-        if plan.morning_started != self._saved_morning:
+        latches = {
+            k: v
+            for k, v in (
+                ("catch_up_since", plan.catch_up_since),
+                ("catch_up_spent", plan.catch_up_spent or None),
+                ("overload_cut_until", plan.overload_cut_until),
+            )
+            if v is not None
+        }
+        if plan.morning_started != self._saved_morning or latches != self._saved_latches:
             self._saved_morning = dict(plan.morning_started)
+            self._saved_latches = latches
             self._save()
         async_dispatcher_send(self.hass, signal_update(self.entry.entry_id))
 
@@ -553,7 +585,9 @@ class Controller:
         if rise < WARMUP_MIN_RISE or hours < 0.25 or w.outdoor_n == 0:
             return
         outdoor = w.outdoor_sum / w.outdoor_n
-        seen = rise / hours + s.heat_loss * (w.target - outdoor)
+        # Divided by the share of the radiators' power the budget allowed, so
+        # the gain stays "all radiators on" (the prediction multiplies it back).
+        seen = (rise / hours + s.heat_loss * (w.target - outdoor)) / power_share(snap, s)
         if not WARMUP_GAIN_BOUNDS[0] <= seen <= WARMUP_GAIN_BOUNDS[1]:
             LOGGER.info("Warm-up measure ignored: %.2f °C/h gain looks wrong", seen)
             return
@@ -580,6 +614,10 @@ class Controller:
                 "history": self.warmup_history,
                 "morning_started": {
                     zone_id: when.isoformat() for zone_id, when in self._saved_morning.items()
+                },
+                "latches": {
+                    k: (v.isoformat() if isinstance(v, datetime) else v)
+                    for k, v in self._saved_latches.items()
                 },
             },
             10,

@@ -95,6 +95,9 @@ class Settings:
     # Longest catch-up in peak hours, minutes. Past it, back to the smooth
     # budget until the gap has closed (no new catch-up before that).
     catch_up_max_minutes: float = 45.0
+    # A spent catch-up is armed again if a room falls this far below its
+    # target anyway (the smooth budget cannot hold the house).
+    catch_up_rearm_gap: float = 1.5
     frost_floor: float = 10.0
     solar_max_boost: float = 1.0
     # Switches
@@ -122,6 +125,9 @@ class Settings:
     # for overload_cut_minutes.
     overload_cut_seconds: float = 30.0
     overload_cut_minutes: float = 5.0
+    # The cut only acts if the radiators draw at least this much (W): cutting
+    # them while another load is over the limit would change nothing.
+    overload_cut_min_radiators: float = 200.0
 
 
 # Warm-up speed (°C/h) with every radiator on and nothing lost outdoors, used
@@ -514,7 +520,7 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
     # target, for at most catch_up_max_minutes; then none until the gap closes.
     gap_closed = max_gap <= s.catch_up_release
     running_since = snap.catch_up_since or (snap.now if snap.catch_up_running else None)
-    spent = snap.catch_up_spent and not gap_closed
+    spent = snap.catch_up_spent and not gap_closed and max_gap < s.catch_up_rearm_gap
     timed_out = running_since is not None and (
         snap.now - running_since >= timedelta(minutes=s.catch_up_max_minutes)
     )
@@ -527,16 +533,40 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         elif gap_confirmed:
             catch_up_since = snap.now
 
-    # Overload cut: the grid above the limit for overload_cut_seconds.
-    over = snap.grid_power is not None and snap.grid_power > s.overload_limit
-    overload_since = (snap.overload_since or snap.now) if over else None
+    # Overload cut: the grid above the limit for overload_cut_seconds while
+    # the radiators draw power (unknown radiator power counts as drawing).
+    # A running cut is never extended: once it ends, the radiators are back
+    # and a new overload must last overload_cut_seconds again.
     cut_until = snap.overload_cut_until
+    if cut_until is not None and snap.now >= cut_until:
+        cut_until = None
+    radiators_drawing = (
+        snap.radiators_power is None or snap.radiators_power >= s.overload_cut_min_radiators
+    )
+    over = (
+        cut_until is None
+        and snap.grid_power is not None
+        and snap.grid_power > s.overload_limit
+        and radiators_drawing
+    )
+    overload_since = (snap.overload_since or snap.now) if over else None
     if overload_since is not None and (
         snap.now - overload_since >= timedelta(seconds=s.overload_cut_seconds)
     ):
         cut_until = snap.now + timedelta(minutes=s.overload_cut_minutes)
-    if cut_until is not None and snap.now >= cut_until:
-        cut_until = None
+        overload_since = None
+    if (
+        snap.grid_power is not None
+        and snap.grid_power > s.overload_limit
+        and not radiators_drawing
+    ):
+        warnings.append("Grid above the overload limit without the radiators")
+    if cut_until is not None:
+        # The rooms cooled because of the cut: that must not open a catch-up
+        # in peak hours once it ends.
+        gap_since = None
+        catch_up_since = None
+        spent = True
 
     # Battery charging from the grid comes off the full budget, and the smooth
     # budget never exceeds what is left (as the old automation did).

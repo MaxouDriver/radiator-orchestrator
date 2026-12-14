@@ -49,7 +49,7 @@ deux redémarrages.
 | Situation | Budget |
 | --- | --- |
 | Heures creuses (22h-6h) ou préchauffage | budget complet (3500 W) |
-| Heures pleines, une pièce à 0,5 °C ou plus sous sa consigne pendant 5 minutes | budget complet (rattrapage), jusqu'à ce que toutes les pièces soient à moins de 0,2 °C de leur consigne, 45 min au plus ; ensuite plus de rattrapage tant que l'écart ne s'est pas refermé |
+| Heures pleines, une pièce à 0,5 °C ou plus sous sa consigne pendant 5 minutes | budget complet (rattrapage), jusqu'à ce que toutes les pièces soient à moins de 0,2 °C de leur consigne, 45 min au plus ; ensuite plus de rattrapage tant que l'écart ne s'est pas refermé (sauf si une pièce tombe à 1,5 °C sous sa consigne) |
 | Sinon, heures pleines | budget lissé (1000 W) |
 | Priorité solaire et surplus plus grand que ce budget | le surplus |
 | Puissance réseau inconnue ou figée (> 5 min) | budget lissé, avec alerte, de jour comme de nuit (VTherm lit le même capteur et ne peut plus délester, et le chauffe-eau tourne la nuit) |
@@ -87,8 +87,11 @@ seraient comptés dans la consommation de la maison).
 **Coupure de surcharge.** Si le réseau reste au-dessus de la limite de
 surcharge 30 s (VTherm a eu le temps de délester), toutes les pièces
 pilotées passent au plancher hors-gel et le budget à 0 pendant 5 min, sans
-dépendre du délestage de VTherm. Les pièces en attente d'un réglage manuel
-ne sont pas touchées.
+dépendre du délestage de VTherm. Seulement si les radiateurs tirent au moins
+200 W : sinon couper ne changerait rien, une alerte le signale. Une coupure
+n'est jamais prolongée, et elle ne déclenche pas de rattrapage ensuite. Les
+pièces en attente d'un réglage manuel ne sont pas touchées. Les états de
+coupure et de rattrapage survivent à un redémarrage.
 
 > La documentation de VTherm le rappelle : son délestage **n'est pas une
 > sécurité** (jusqu'à 20 s de réaction). Le disjoncteur reste la protection.

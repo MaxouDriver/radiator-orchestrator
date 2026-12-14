@@ -634,14 +634,14 @@ def test_catch_up_stops_after_45_minutes_and_does_not_restart_until_the_gap_clos
 
 
 def test_short_overload_is_left_to_vtherm():
-    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600,
+    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600, radiators_power=3000,
                      overload_since=at(2026, 12, 14, 22, 59, 50)), S)
     assert p.budget_reason == BudgetReason.OFF_PEAK
     assert p.overload_since == at(2026, 12, 14, 22, 59, 50)
 
 
 def test_overload_lasting_30_s_cuts_every_managed_room():
-    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600,
+    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600, radiators_power=3000,
                      overload_since=at(2026, 12, 14, 22, 59, 30)), S)
     assert p.overload_cut
     assert p.heating_budget == 0
@@ -667,3 +667,38 @@ def test_battery_charging_at_night_starts_the_warm_up_earlier():
     busy = morning_start_time(snap(at(2026, 12, 14, 2), zones=zones(17.0), outdoor_temperature=0.0,
                                    battery_from_grid=1500.0), S, z, 18.5)
     assert busy < free
+
+
+def test_overload_without_the_radiators_only_warns():
+    # Water heater + battery over the limit, radiators idle: cutting them
+    # would change nothing.
+    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600, radiators_power=0,
+                     overload_since=at(2026, 12, 14, 22, 50)), S)
+    assert not p.overload_cut
+    assert p.overload_since is None
+    assert any("without the radiators" in w for w in p.warnings)
+
+
+def test_running_overload_cut_is_not_extended():
+    until = at(2026, 12, 14, 23, 5)
+    p = compute(snap(at(2026, 12, 14, 23, 4), grid_power=5600, radiators_power=3000,
+                     overload_cut_until=until, overload_since=at(2026, 12, 14, 22, 59)), S)
+    assert p.overload_cut_until == until
+
+
+def test_overload_cut_does_not_lead_to_a_peak_catch_up():
+    # 10:00, cut under way: rooms 0.8 °C below. Once it ends, no catch-up.
+    p = compute(snap(at(2026, 12, 14, 10, 3), zones=zones(18.2), grid_power=900, radiators_power=0,
+                     overload_cut_until=at(2026, 12, 14, 10, 5),
+                     catch_up_gap_since=at(2026, 12, 14, 9, 50)), S)
+    assert p.overload_cut and p.catch_up_spent and p.catch_up_gap_since is None
+    p = compute(snap(at(2026, 12, 14, 10, 15), zones=zones(18.2), grid_power=900,
+                     catch_up_spent=p.catch_up_spent,
+                     catch_up_gap_since=at(2026, 12, 14, 10, 5)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+
+
+def test_spent_catch_up_rearms_if_the_house_gets_far_too_cold():
+    p = compute(snap(at(2026, 12, 14, 15), zones=zones(17.4), catch_up_spent=True,
+                     catch_up_gap_since=at(2026, 12, 14, 14, 50)), S)
+    assert p.budget_reason == BudgetReason.CATCH_UP
