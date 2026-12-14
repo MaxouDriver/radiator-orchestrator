@@ -13,7 +13,10 @@
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
           "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
           "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)",
-          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)"
+          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)",
+          "heater_switch_entity": "Relais du chauffage VMC (facultatif)",
+          "heater_temperature_entity": "Température de la pièce du chauffage VMC",
+          "heater_manual_entity": "Mode manuel du chauffage VMC (allumé = ne pas y toucher)"
         }
       }
     }
@@ -31,7 +34,10 @@
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
           "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
           "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)",
-          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)"
+          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)",
+          "heater_switch_entity": "Relais du chauffage VMC (facultatif)",
+          "heater_temperature_entity": "Température de la pièce du chauffage VMC",
+          "heater_manual_entity": "Mode manuel du chauffage VMC (allumé = ne pas y toucher)"
         }
       }
     }
@@ -91,6 +97,9 @@
       },
       "morning_start": {
         "name": "Départ de la relance du matin"
+      },
+      "heater": {
+        "name": "Chauffage VMC"
       }
     },
     "number": {
@@ -159,6 +168,18 @@
       },
       "catch_up_max_minutes": {
         "name": "Rattrapage : durée max en heures pleines"
+      },
+      "heater_power": {
+        "name": "Puissance du chauffage VMC"
+      },
+      "heater_on_below": {
+        "name": "Chauffage VMC : allumer sous"
+      },
+      "heater_off_above": {
+        "name": "Chauffage VMC : éteindre au-dessus de"
+      },
+      "heater_min_surplus": {
+        "name": "Chauffage VMC : surplus minimal"
       }
     },
     "switch": {
@@ -176,6 +197,9 @@
       },
       "morning_start": {
         "name": "Relance du matin selon la température extérieure"
+      },
+      "heater_control": {
+        "name": "Piloter le chauffage VMC"
       }
     },
     "select": {

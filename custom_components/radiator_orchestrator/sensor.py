@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OrchestratorConfigEntry
+from .const import CONF_HEATER_SWITCH
 from .entity import HubEntity, ZoneEntity
 
 
@@ -30,6 +31,8 @@ async def async_setup_entry(
             MorningStartSensor(c),
         ]
     )
+    if c.conf.get(CONF_HEATER_SWITCH):
+        async_add_entities([HeaterSensor(c)])
     for zone in c.zones.values():
         async_add_entities(
             [ZoneTargetSensor(c, zone), ZoneReasonSensor(c, zone)],
@@ -121,6 +124,33 @@ class MorningStartSensor(HubEntity, SensorEntity):
                 for z in (p.zones if p else [])
                 if z.morning_start
             },
+        }
+
+
+class HeaterSensor(HubEntity, SensorEntity):
+    """What the orchestrator wants from the VMC heater, and why."""
+
+    _attr_icon = "mdi:radiator"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "heater")
+
+    @property
+    def native_value(self):
+        p = self.controller.plan
+        if p is None or p.heater is None:
+            return None
+        return "unchanged" if p.heater.on is None else ("on" if p.heater.on else "off")
+
+    @property
+    def extra_state_attributes(self):
+        p = self.controller.plan
+        if p is None or p.heater is None:
+            return None
+        return {
+            "reason": p.heater.reason,
+            "surplus_w": p.heater_surplus,
+            "control": self.controller.settings().heater_control,
         }
 
 

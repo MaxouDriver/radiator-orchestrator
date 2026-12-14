@@ -22,6 +22,10 @@ dans Home Assistant.
     creuses ou en rattrapage ;
   - **le solaire** (désactivé par défaut) : le surplus est stocké sous forme de
     chaleur quand la maison se refroidit.
+- Il pilote aussi, en option, un **chauffage VMC** sur relais (sans
+  thermostat) : allumé sur surplus solaire en heures pleines, éteint quand la
+  pièce est chaude ou que le surplus disparaît (voir
+  [Comment il décide](docs/comment-il-decide.md#5-le-chauffage-vmc)).
 
 Chaque décision est expliquée : une consigne effective et une raison par
 pièce, une synthèse lisible, un événement `radiator_orchestrator_decision`

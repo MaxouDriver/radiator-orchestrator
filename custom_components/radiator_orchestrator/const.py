@@ -21,6 +21,10 @@ CONF_PRIMARY_HEAT = "primary_heat_entity"
 CONF_TREND = "temperature_trend_entity"
 CONF_BATTERY_GRID = "battery_grid_power_entity"
 CONF_OUTDOOR_TEMP = "outdoor_temperature_entity"
+# VMC heater (optional): its relay, the room it warms, its manual-mode flag.
+CONF_HEATER_SWITCH = "heater_switch_entity"
+CONF_HEATER_TEMPERATURE = "heater_temperature_entity"
+CONF_HEATER_MANUAL = "heater_manual_entity"
 
 # Zone (subentry) keys
 CONF_CLIMATE = "climate_entity"

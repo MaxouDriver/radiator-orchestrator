@@ -18,7 +18,7 @@ Division of work with Versatile Thermostat (VTherm):
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -131,6 +131,20 @@ class Settings:
     # The cut only acts if the radiators draw at least this much (W): cutting
     # them while another load is over the limit would change nothing.
     overload_cut_min_radiators: float = 200.0
+    # VMC heater: a relay heater (no thermostat) run on solar surplus in peak
+    # hours. Its own power, W, and the room temperatures it works between.
+    heater_control: bool = False
+    heater_power: float = 600.0
+    heater_on_below: float = 21.0
+    heater_off_above: float = 21.5
+    # Export (W, own draw included) that must last heater_on_delay_minutes.
+    heater_min_surplus: float = 450.0
+    heater_on_delay_minutes: float = 5.0
+    # Once on, import above this for heater_off_delay_minutes switches it off.
+    heater_off_import: float = 300.0
+    heater_off_delay_minutes: float = 5.0
+    # Rest after a switch-off before it may start again.
+    heater_min_off_minutes: float = 5.0
 
 
 # Warm-up speed (°C/h) with every radiator on and nothing lost outdoors, used
@@ -154,6 +168,22 @@ class ZoneInput:
     # Its thermostat is not heating (VTherm off or unavailable): it cannot use
     # the budget, so it must not open the catch-up budget for the others.
     thermostat_off: bool = False
+
+
+@dataclass(frozen=True)
+class HeaterInput:
+    """The VMC heater: a relay, the room it warms, and the manual-mode flag."""
+
+    relay_on: bool
+    temperature: float | None = None
+    # Someone switched it on by hand: the orchestrator leaves it alone.
+    manual: bool = False
+
+
+@dataclass(frozen=True)
+class HeaterOrder:
+    on: bool | None  # None = leave the relay as it is
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -196,6 +226,13 @@ class Snapshot:
     # Overload state from the previous plan.
     overload_since: datetime | None = None
     overload_cut_until: datetime | None = None
+    # VMC heater (None = not configured) and its state from the previous plan.
+    heater: HeaterInput | None = None
+    heater_solar_on: bool = False
+    heater_surplus_since: datetime | None = None
+    heater_import_since: datetime | None = None
+    heater_off_since: datetime | None = None
+    heater_on_since: datetime | None = None
 
 
 @dataclass
@@ -238,6 +275,14 @@ class Plan:
     catch_up_spent: bool = False
     overload_since: datetime | None = None
     overload_cut_until: datetime | None = None
+    # VMC heater order and its state (passed back in the next snapshot).
+    heater: HeaterOrder | None = None
+    heater_surplus: float = 0.0
+    heater_solar_on: bool = False
+    heater_surplus_since: datetime | None = None
+    heater_import_since: datetime | None = None
+    heater_off_since: datetime | None = None
+    heater_on_since: datetime | None = None
 
     @property
     def overload_cut(self) -> bool:
@@ -473,6 +518,115 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
 
 
 # ---------------------------------------------------------------------------
+# VMC heater
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _HeaterState:
+    solar_on: bool = False
+    surplus_since: datetime | None = None
+    import_since: datetime | None = None
+    off_since: datetime | None = None
+    # When the orchestrator switched it on: the relay may report a little late.
+    on_since: datetime | None = None
+
+
+# The relay must show "on" within this time after being switched on, or it is
+# taken for switched off by someone.
+HEATER_REPORT_SECONDS = 120
+
+
+def heater_surplus(snap: Snapshot, s: Settings) -> float:
+    """Export the VMC heater could use, its own draw included (W, >= 0)."""
+    if snap.grid_power is None:
+        return 0.0
+    own = s.heater_power if snap.heater is not None and snap.heater.relay_on else 0.0
+    return max(0.0, own - snap.grid_power)
+
+
+def decide_heater(
+    snap: Snapshot, s: Settings, peak: bool, cut: bool
+) -> tuple[HeaterOrder | None, _HeaterState]:
+    """Run the VMC heater on solar surplus during peak hours.
+
+    It comes before the radiators' solar boost: once it runs, its draw shows
+    on the grid and the radiators only see what is left.
+    """
+    h = snap.heater
+    now = snap.now
+    st = _HeaterState(
+        snap.heater_solar_on, snap.heater_surplus_since,
+        snap.heater_import_since, snap.heater_off_since, snap.heater_on_since,
+    )
+    if h is None:
+        return None, _HeaterState()
+    if h.manual:
+        return HeaterOrder(None, "Manual mode"), _HeaterState(
+            solar_on=h.relay_on, off_since=st.off_since
+        )
+
+    def off(reason: str) -> tuple[HeaterOrder, _HeaterState]:
+        was_on = h.relay_on or st.solar_on
+        return HeaterOrder(False, reason), _HeaterState(
+            off_since=now if was_on else st.off_since
+        )
+
+    if cut:
+        return off("Overload cut")
+    if snap.mode == Mode.AWAY:
+        return off("Away")
+    if not peak:
+        return off("Off-peak: solar only")
+    if snap.grid_power is None:
+        return off("Grid power unknown")
+    if h.temperature is None:
+        return off("No room temperature")
+    temp = h.temperature
+    surplus = heater_surplus(snap, s)
+
+    if st.solar_on and not h.relay_on:
+        if st.on_since is not None and now - st.on_since < timedelta(
+            seconds=HEATER_REPORT_SECONDS
+        ):
+            return HeaterOrder(True, "Solar surplus"), st
+        # Switched off by someone (or the write failed): rest, then start again.
+        return off("Switched off")
+    if st.solar_on:
+        if temp >= s.heater_off_above:
+            return off(f"Room warm ({temp:.1f}°C)")
+        if snap.grid_power > s.heater_off_import:
+            since = st.import_since or now
+            if now - since >= timedelta(minutes=s.heater_off_delay_minutes):
+                return off("Surplus gone (importing)")
+            return HeaterOrder(True, "Importing, waiting before cut"), replace(
+                st, import_since=since, surplus_since=None
+            )
+        return HeaterOrder(True, "Solar surplus"), replace(
+            st, import_since=None, surplus_since=None
+        )
+
+    if temp >= s.heater_on_below:
+        return HeaterOrder(False, f"Room warm enough ({temp:.1f}°C)"), replace(
+            st, surplus_since=None
+        )
+    if st.off_since is not None and now - st.off_since < timedelta(
+        minutes=s.heater_min_off_minutes
+    ):
+        return HeaterOrder(False, "Rest after switch-off"), replace(st, surplus_since=None)
+    if surplus >= s.heater_min_surplus:
+        since = st.surplus_since or now
+        if now - since >= timedelta(minutes=s.heater_on_delay_minutes):
+            return HeaterOrder(True, "Solar surplus"), _HeaterState(
+                solar_on=True, off_since=st.off_since, on_since=now
+            )
+        return HeaterOrder(False, "Surplus, waiting for it to last"), replace(
+            st, surplus_since=since
+        )
+    return HeaterOrder(False, "No surplus"), replace(st, surplus_since=None)
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -624,7 +778,16 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         base_load = max(0.0, snap.grid_power - snap.radiators_power)
         max_power = min(base_load + budget, s.overload_limit)
 
+    heater, hs = decide_heater(snap, s, peak, cut_until is not None)
+
     return Plan(
+        heater=heater,
+        heater_surplus=round(heater_surplus(snap, s)),
+        heater_solar_on=hs.solar_on,
+        heater_surplus_since=hs.surplus_since,
+        heater_import_since=hs.import_since,
+        heater_off_since=hs.off_since,
+        heater_on_since=hs.on_since,
         zones=zones,
         heating_budget=round(budget),
         budget_reason=reason,

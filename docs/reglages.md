@@ -10,6 +10,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Entité | Rôle | Défaut |
 | --- | --- | --- |
 | `switch` Appliquer aux thermostats | Off = observation : calcule sans rien envoyer | off |
+| `switch` Piloter le chauffage VMC | Off = le chauffage VMC est calculé mais jamais commuté. N'agit que si « Appliquer aux thermostats » est aussi allumé | off |
 | `select` Mode | Normal / Absent | Normal |
 | `datetime` Absent jusqu'au | Retour automatique en Normal à cette heure | vide |
 
@@ -21,6 +22,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Budget radiateurs | Budget en W ; attributs : raison, jour rouge, préchauffage, surplus solaire, couleur Tempo du jour, puissance mesurée des radiateurs |
 | Synthèse | Une ligne lisible ; attributs : alertes, dernières actions |
 | Consommation hors radiateurs | Désactivée par défaut, utile pour vérifier le calcul |
+| Chauffage VMC | `on` / `off` / `unchanged` (mode manuel) ; attributs : raison, surplus vu, pilotage. Présent seulement si le relais est configuré |
 | Départ de la relance du matin | Heure où la nuit se termine (première pièce) ; attributs : vitesse de chauffe prévue (°C/h), gain appris, heure par pièce |
 
 ### Réglages (catégorie configuration)
@@ -48,6 +50,10 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Bonus solaire | 1 °C | Hausse quand le soleil chauffe gratuitement |
 | Surplus solaire minimum | 300 W | En dessous, le solaire est ignoré |
 | Durée de respect d'un réglage manuel | 2 h | |
+| Puissance du chauffage VMC | 600 W | Sa consommation, comptée dans le surplus quand il tourne |
+| Chauffage VMC : allumer sous | 21 °C | |
+| Chauffage VMC : éteindre au-dessus de | 21,5 °C | |
+| Chauffage VMC : surplus minimal | 450 W | Injection (sa propre consommation comprise) qui doit durer 5 min avant l'allumage |
 | Économie Tempo | on | Off = Tempo ignoré |
 | Priorité solaire | off | |
 
@@ -74,6 +80,9 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Tendance de température | non (solaire) | `sensor.perte_par_heure` |
 | Batterie en charge depuis le réseau | conseillé si batterie | `sensor.battery_power_from_grid` |
 | Température extérieure | conseillé | `sensor.gw1200a_outdoor_temperature` (un `weather` marche aussi) |
+| Relais du chauffage VMC | non | `switch.sonoff_100242908f_1` |
+| Température de la pièce du chauffage VMC | avec le relais | `sensor.lanyard_mini_hygrometer_2150_temperature` |
+| Mode manuel du chauffage VMC | non | `input_boolean.vmc_heater_manual_mode` |
 
 **Source prioritaire : « autorisée », pas « en marche ».** La pompe à chaleur
 s'arrête dès qu'elle atteint sa consigne + 0,5 °C. Si l'entité suit son état

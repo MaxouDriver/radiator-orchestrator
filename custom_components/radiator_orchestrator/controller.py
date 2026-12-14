@@ -25,12 +25,16 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ulid import ulid_now
 
 from .const import (
     CONF_BATTERY_GRID,
     CONF_CLIMATE,
     CONF_COMFORT_SCHEDULE,
     CONF_GRID_POWER,
+    CONF_HEATER_MANUAL,
+    CONF_HEATER_SWITCH,
+    CONF_HEATER_TEMPERATURE,
     CONF_NIGHT_LEAD,
     CONF_OUTDOOR_TEMP,
     CONF_PRIMARY_HEAT,
@@ -57,6 +61,7 @@ from .const import (
 from .engine import (
     DEFAULT_WARMUP_GAIN,
     BudgetReason,
+    HeaterInput,
     Mode,
     Plan,
     Settings,
@@ -159,6 +164,9 @@ class Controller:
         self.last_actions: list[str] = []
         self._ready = False
         self._our_contexts: set[str] = set()
+        # Heater writes carry a parent context, as automations' do: the VMC
+        # heater's manual-mode tracker takes a write without parent for a person.
+        self._parent_id = ulid_now()
         self._unsubs: list[CALLBACK_TYPE] = []
         self._debouncer = Debouncer(
             hass, LOGGER, cooldown=5, immediate=False, function=self.async_run
@@ -210,6 +218,9 @@ class Controller:
                 self.conf.get(CONF_TEMPO_TOMORROW),
                 self.conf.get(CONF_COMFORT_SCHEDULE),
                 self.conf.get(CONF_PRIMARY_HEAT),
+                self.conf.get(CONF_HEATER_SWITCH),
+                self.conf.get(CONF_HEATER_TEMPERATURE),
+                self.conf.get(CONF_HEATER_MANUAL),
             )
             if e
         ]
@@ -425,11 +436,35 @@ class Controller:
     def settings(self) -> Settings:
         return replace(Settings(), **self.state.settings)
 
+    def _heater(self) -> HeaterInput | None:
+        st = self._state(self.conf.get(CONF_HEATER_SWITCH))
+        if st is None:
+            return None
+        manual = self._state(self.conf.get(CONF_HEATER_MANUAL))
+        return HeaterInput(
+            relay_on=st.state == "on",
+            temperature=self._float(self.conf.get(CONF_HEATER_TEMPERATURE), SENSOR_STALE_MINUTES),
+            manual=manual is not None and manual.state == "on",
+        )
+
     def snapshot(self) -> Snapshot:
         radiators = self._radiators_power()
         now = dt_util.now()
         tempo_today, tempo_tomorrow = self._tempo_days(now)
+        heater = self._heater()
+        p = self.plan
         return Snapshot(
+            heater=heater,
+            # After a restart, a heater found on (and not manual) is taken
+            # for one the orchestrator switched on for the sun.
+            heater_solar_on=(
+                p.heater_solar_on if p is not None
+                else bool(heater and heater.relay_on and not heater.manual)
+            ),
+            heater_surplus_since=p.heater_surplus_since if p else None,
+            heater_import_since=p.heater_import_since if p else None,
+            heater_off_since=p.heater_off_since if p else None,
+            heater_on_since=p.heater_on_since if p else None,
             now=now,
             zones=tuple(self._zone_input(z) for z in self.zones.values()),
             mode=Mode.AWAY if self.state.mode == MODE_AWAY else Mode.NORMAL,
@@ -479,6 +514,7 @@ class Controller:
         if self.state.apply:
             await self._apply(plan)
             self._learn_warmup(snap, plan)
+            await self._apply_heater(snap, plan)
         self.journal.observe(snap, plan, self.settings())
         if self.journal.dirty:
             self.journal.dirty = False
@@ -549,6 +585,34 @@ class Controller:
             )
         if actions:
             self.last_actions = actions
+
+    async def _apply_heater(self, snap: Snapshot, plan: Plan) -> None:
+        """Switch the VMC heater relay, if its control is on."""
+        order, heater = plan.heater, snap.heater
+        if not self.settings().heater_control or order is None or heater is None:
+            return
+        if order.on is None or order.on == heater.relay_on:
+            return
+        entity_id = self.conf[CONF_HEATER_SWITCH]
+        domain = entity_id.split(".", 1)[0]
+        try:
+            await self.hass.services.async_call(
+                domain,
+                "turn_on" if order.on else "turn_off",
+                {"entity_id": entity_id},
+                blocking=True,
+                context=Context(parent_id=self._parent_id),
+            )
+        except Exception as err:  # noqa: BLE001 - the radiators must keep going
+            LOGGER.warning("VMC heater: could not switch: %s", err)
+            return
+        msg = f"VMC heater: {'on' if order.on else 'off'} ({order.reason})"
+        self.last_actions = [msg]
+        LOGGER.info(msg)
+        self.hass.bus.async_fire(
+            EVENT_DECISION,
+            {"heater": entity_id, "to": "on" if order.on else "off", "reason": order.reason},
+        )
 
     def _learn_warmup(self, snap: Snapshot, plan: Plan) -> None:
         """Measure each morning warm-up and adjust the predicted speed.

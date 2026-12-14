@@ -110,5 +110,28 @@ appli, voix), la pièce passe en *Held (manual)* pendant `Durée de respect d'un
 réglage manuel` (2 h). Rallumer « Pilotage actif » de la pièce annule
 l'attente.
 
+## 5. Le chauffage VMC
+
+Un chauffage d'appoint sur relais, sans thermostat (600 W). Il ne tourne que
+sur le surplus solaire, en heures pleines, avant le bonus solaire des
+radiateurs : une fois allumé, sa consommation se voit sur le réseau et les
+radiateurs n'ont que le reste.
+
+- **Allumage** : pièce sous 21 °C et au moins 450 W injectés (sa propre
+  consommation comprise) pendant 5 minutes, après 5 minutes de repos s'il
+  vient d'être éteint.
+- **Extinction** : pièce à 21,5 °C, ou plus de 300 W soutirés pendant
+  5 minutes. Aussi en heures creuses, en mode Absent, pendant une coupure de
+  surcharge, et si le réseau ou la température de la pièce sont inconnus.
+- **Mode manuel** : quand l'entité de mode manuel est allumée, il n'y touche
+  pas. Ses ordres portent un contexte parent, comme ceux d'une
+  automatisation : le suivi du mode manuel ne les prend pas pour une personne.
+- **Éteint par quelqu'un** : il le laisse éteint, puis le rallume au besoin
+  après le repos et 5 minutes de surplus.
+
+Il ne commute le relais que si « Piloter le chauffage VMC » **et**
+« Appliquer aux thermostats » sont allumés. [Helm](https://github.com/MaxouDriver/Helm)
+ne le pilote plus : pour lui, c'est une consommation comme une autre.
+
 **Démarrage.** Après un redémarrage, l'orchestrateur attend 60 s que les
 entités et les radiateurs soient revenus avant de calculer.

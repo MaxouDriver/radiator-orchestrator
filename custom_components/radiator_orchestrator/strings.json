@@ -13,7 +13,10 @@
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
           "temperature_trend_entity": "Indoor temperature trend (°C/h)",
           "battery_grid_power_entity": "Home battery charging from the grid (W)",
-          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)"
+          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)",
+          "heater_switch_entity": "VMC heater relay (optional)",
+          "heater_temperature_entity": "Room temperature for the VMC heater",
+          "heater_manual_entity": "VMC heater manual mode (on = leave it alone)"
         }
       }
     }
@@ -31,7 +34,10 @@
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
           "temperature_trend_entity": "Indoor temperature trend (°C/h)",
           "battery_grid_power_entity": "Home battery charging from the grid (W)",
-          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)"
+          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)",
+          "heater_switch_entity": "VMC heater relay (optional)",
+          "heater_temperature_entity": "Room temperature for the VMC heater",
+          "heater_manual_entity": "VMC heater manual mode (on = leave it alone)"
         }
       }
     }
@@ -91,6 +97,9 @@
       },
       "morning_start": {
         "name": "Morning warm-up start"
+      },
+      "heater": {
+        "name": "VMC heater"
       }
     },
     "number": {
@@ -159,6 +168,18 @@
       },
       "catch_up_max_minutes": {
         "name": "Catch-up: longest in peak hours"
+      },
+      "heater_power": {
+        "name": "VMC heater power"
+      },
+      "heater_on_below": {
+        "name": "VMC heater: on below"
+      },
+      "heater_off_above": {
+        "name": "VMC heater: off above"
+      },
+      "heater_min_surplus": {
+        "name": "VMC heater: minimum surplus"
       }
     },
     "switch": {
@@ -176,6 +197,9 @@
       },
       "morning_start": {
         "name": "Morning warm-up from outdoor temperature"
+      },
+      "heater_control": {
+        "name": "Drive the VMC heater"
       }
     },
     "select": {
