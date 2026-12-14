@@ -309,11 +309,15 @@ def morning_start_time(snap: Snapshot, s: Settings, zone: ZoneInput, day_target:
 
 def _morning_started(snap: Snapshot, s: Settings, zone: ZoneInput, day_target: float,
                      ) -> tuple[bool, datetime | None]:
-    """(warm-up begun, planned start) for the morning part of the night.
+    """(warm-up begun, when) for the morning part of the night.
 
-    Only before peak_start: the evening part of the night is never shortened.
+    ``when`` is the moment the warm-up began once it has (not the planned
+    time, which moves with every sensor step), else the planned start.
+    The morning part runs until the night ends (night_end, or peak_start if
+    later), so the evening part of the night is never shortened.
     """
-    if _hour_float(snap.now) >= s.peak_start:
+    h = _hour_float(snap.now)
+    if s.night_end < s.night_start and h >= max(s.peak_start, s.night_end):
         return False, None
     began = snap.morning_started.get(zone.zone_id)
     if began is not None and snap.now - began < timedelta(hours=12):
@@ -321,7 +325,9 @@ def _morning_started(snap: Snapshot, s: Settings, zone: ZoneInput, day_target: f
     start = morning_start_time(snap, s, zone, day_target)
     if start is None:
         return False, None
-    return snap.now >= start, start
+    if snap.now >= start:
+        return True, snap.now
+    return False, start
 
 
 def _zone_night(snap: Snapshot, s: Settings, zone: ZoneInput) -> bool:

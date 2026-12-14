@@ -555,3 +555,21 @@ def test_stale_room_temperature_keeps_fixed_night_end():
     zs = (ZoneInput("bureau", "Bureau", 18.5, 1000, 15.0, temperature_stale=True),)
     plan = compute(snap(at(2026, 12, 14, 4, 30), zones=zs, outdoor_temperature=-5.0), S)
     assert target(plan, "bureau") == 16.5
+
+
+def test_warm_up_records_when_it_actually_began():
+    # The planned start was a while ago (the room cooled one sensor step):
+    # the latch keeps the real moment, so the learning can measure from it.
+    now = at(2026, 12, 14, 4, 40)
+    plan = compute(snap(now, zones=night_zones(16.5), outdoor_temperature=-10.0), S)
+    assert plan.morning_started["bureau"] == now
+
+
+def test_night_end_after_peak_start_keeps_the_warm_up_going():
+    from dataclasses import replace
+    late = replace(S, night_end=6.5)
+    plan = compute(snap(at(2026, 12, 14, 5, 30), zones=night_zones(17.0), outdoor_temperature=-5.0), late)
+    assert target(plan, "bureau") == 18.5
+    later = snap(at(2026, 12, 14, 6, 1), zones=night_zones(17.3), outdoor_temperature=-5.0,
+                 morning_started=plan.morning_started)
+    assert target(compute(later, late), "bureau") == 18.5

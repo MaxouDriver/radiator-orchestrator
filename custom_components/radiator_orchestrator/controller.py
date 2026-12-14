@@ -157,6 +157,8 @@ class Controller:
         self.warmup_gain: float | None = None
         self.warmup_history: list[dict[str, Any]] = []
         self._warmup: Warmup | None = None
+        # Morning warm-ups under way, saved so a restart does not undo them.
+        self._saved_morning: dict[str, datetime] = {}
 
     # ------------------------------------------------------------------ setup
 
@@ -165,6 +167,10 @@ class Controller:
         gain = stored.get("warmup_gain")
         self.warmup_gain = float(gain) if gain is not None else None
         self.warmup_history = list(stored.get("history", []))[-20:]
+        for zone_id, when in (stored.get("morning_started") or {}).items():
+            began = dt_util.parse_datetime(when)
+            if zone_id in self.zones and began is not None:
+                self._saved_morning[zone_id] = began
         watched = [
             e
             for e in (
@@ -371,7 +377,9 @@ class Controller:
             catch_up_gap_since=self.plan.catch_up_gap_since if self.plan else None,
             outdoor_temperature=self._outdoor(),
             warmup_gain=self.warmup_gain,
-            morning_started=dict(self.plan.morning_started) if self.plan else {},
+            morning_started=(
+                dict(self.plan.morning_started) if self.plan else dict(self._saved_morning)
+            ),
         )
 
     # ------------------------------------------------------------------- run
@@ -387,6 +395,9 @@ class Controller:
         if self.state.apply:
             await self._apply(plan)
             self._learn_warmup(snap, plan)
+        if plan.morning_started != self._saved_morning:
+            self._saved_morning = dict(plan.morning_started)
+            self._save()
         async_dispatcher_send(self.hass, signal_update(self.entry.entry_id))
 
     def _check_away_return(self) -> None:
@@ -506,8 +517,18 @@ class Controller:
             "Morning warm-up: +%.1f °C in %.2f h at %.1f °C outside; gain %.2f -> %.2f",
             rise, hours, outdoor, old, self.warmup_gain,
         )
+        self._save()
+
+    def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"warmup_gain": self.warmup_gain, "history": self.warmup_history}, 10
+            lambda: {
+                "warmup_gain": self.warmup_gain,
+                "history": self.warmup_history,
+                "morning_started": {
+                    zone_id: when.isoformat() for zone_id, when in self._saved_morning.items()
+                },
+            },
+            10,
         )
 
     def _update_issues(self, plan: Plan) -> None:
