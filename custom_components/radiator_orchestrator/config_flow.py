@@ -22,6 +22,7 @@ from .const import (
     CONF_COMFORT_SCHEDULE,
     CONF_GRID_POWER,
     CONF_NIGHT_LEAD,
+    CONF_OUTDOOR_TEMP,
     CONF_PRIMARY_HEAT,
     CONF_RADIATOR_POWER,
     CONF_RADIATORS_POWER,
@@ -60,6 +61,7 @@ def _hub_schema(defaults: dict[str, Any]) -> vol.Schema:
             ),
             opt(CONF_TREND): _entity(["sensor"]),
             opt(CONF_BATTERY_GRID): _entity(["sensor"], "power"),
+            opt(CONF_OUTDOOR_TEMP): _entity(["sensor", "weather"]),
         }
     )
 

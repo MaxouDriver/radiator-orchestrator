@@ -32,6 +32,18 @@ est inconnue.
 pièce peut finir sa nuit en avance (réglage de la zone, utile pour un radiateur
 à inertie).
 
+**Relance du matin.** Avec une température extérieure configurée, la fin de
+nuit n'est plus fixe : chaque pièce part assez tôt pour être à sa consigne de
+jour à 6 h, début des heures pleines. Durée prévue = écart à rattraper ÷
+vitesse de chauffe + 15 min de marge, où vitesse = gain − pertes × (consigne −
+extérieur). Plus il fait froid, plus la chauffe est lente, plus on part tôt.
+Le départ reste entre `6 h − départ au plus tôt` (3 h) et `Fin de nuit` (5 h) ;
+l'avance d'une pièce à inertie s'ajoute. Une fois la relance partie, elle ne
+s'arrête plus même si la pièce se réchauffe vite. Le gain (2 °C/h au départ)
+s'ajuste chaque matin sur la remontée mesurée, quand toutes les pièces
+pilotées sont reparties ensemble jusqu'à leur consigne ; il est gardé entre
+deux redémarrages.
+
 ## 2. Le budget des radiateurs
 
 | Situation | Budget |

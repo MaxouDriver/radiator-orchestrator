@@ -18,6 +18,7 @@ from ro_engine import (
     compute,
     requested_target,
     tempo_state,
+    morning_start_time,
 )
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -465,3 +466,92 @@ def test_tempo_with_dates_in_the_day_is_unchanged():
         date(2026, 12, 14), (B, date(2026, 12, 14)), (R, date(2026, 12, 15))
     )
     assert (today, tomorrow) == (B, R)
+
+
+# --- Morning start (warm-up timed from the outdoor temperature) ---------------
+
+
+def night_zones(temp):
+    return (
+        ZoneInput("bureau", "Bureau", 18.5, 1000, temp),
+        ZoneInput("salon", "Salon", 18.5, 1000, temp, night_lead_minutes=30),
+    )
+
+
+def test_without_outdoor_temperature_the_night_ends_at_night_end():
+    plan = compute(snap(at(2026, 12, 14, 4, 0), zones=night_zones(17.0)), S)
+    assert target(plan, "bureau") == 16.5
+    plan = compute(snap(at(2026, 12, 14, 5, 0), zones=night_zones(17.0)), S)
+    assert target(plan, "bureau") == 18.5
+
+
+def test_cold_night_starts_the_warm_up_earlier():
+    # 1.5 °C to gain (setback 2 °C, house at 17 °C) at -5 °C outside: 2.0 - 0.04*23.5 = 1.06 °C/h -> ~1h25
+    # + 15 min margin: start ~04:20 to be at 18.5 by 06:00.
+    z = night_zones(17.0)[0]
+    start = morning_start_time(snap(at(2026, 12, 14, 2), outdoor_temperature=-5.0), S, z, 18.5)
+    assert abs((start - at(2026, 12, 14, 4, 20)).total_seconds()) < 120
+    plan = compute(snap(at(2026, 12, 14, 4, 10), zones=night_zones(17.0), outdoor_temperature=-5.0), S)
+    assert target(plan, "bureau") == 16.5
+    assert "until 04:" in plan.zones[0].reason
+    plan = compute(snap(at(2026, 12, 14, 4, 25), zones=night_zones(17.0), outdoor_temperature=-5.0), S)
+    assert target(plan, "bureau") == 18.5
+    assert plan.zones[0].reason.startswith("Comfort 18.5°C + Morning warm-up since 04:")
+
+
+def test_mild_night_never_ends_later_than_night_end():
+    z = night_zones(18.0)[0]
+    start = morning_start_time(snap(at(2026, 12, 14, 2), outdoor_temperature=12.0), S, z, 18.5)
+    assert start == at(2026, 12, 14, 5)
+
+
+def test_very_cold_night_starts_no_earlier_than_the_max_lead():
+    z = night_zones(13.0)[0]
+    start = morning_start_time(snap(at(2026, 12, 14, 1), outdoor_temperature=-15.0), S, z, 18.5)
+    assert start == at(2026, 12, 14, 3)
+
+
+def test_zone_head_start_comes_on_top_of_the_morning_start():
+    z = night_zones(13.0)[1]
+    start = morning_start_time(snap(at(2026, 12, 14, 1), outdoor_temperature=-15.0), S, z, 18.5)
+    assert start == at(2026, 12, 14, 2, 30)
+
+
+def test_learned_gain_changes_the_start():
+    z = night_zones(17.0)[0]
+    slow = morning_start_time(
+        snap(at(2026, 12, 14, 2), outdoor_temperature=0.0, warmup_gain=1.5), S, z, 18.5)
+    fast = morning_start_time(
+        snap(at(2026, 12, 14, 2), outdoor_temperature=0.0, warmup_gain=3.0), S, z, 18.5)
+    assert slow < fast
+
+
+def test_warm_up_once_begun_is_not_undone_by_the_room_warming():
+    s0 = snap(at(2026, 12, 14, 4, 25), zones=night_zones(17.0), outdoor_temperature=-5.0)
+    plan = compute(s0, S)
+    assert "bureau" in plan.morning_started
+    # Ten minutes later the room is warmer, so a fresh prediction would say
+    # "too early"; the warm-up keeps going.
+    later = snap(at(2026, 12, 14, 4, 35), zones=night_zones(17.6), outdoor_temperature=-5.0,
+                 morning_started=plan.morning_started)
+    assert target(compute(later, S), "bureau") == 18.5
+    no_memory = snap(at(2026, 12, 14, 4, 35), zones=night_zones(17.6), outdoor_temperature=-5.0)
+    assert target(compute(no_memory, S), "bureau") == 16.5
+
+
+def test_evening_part_of_the_night_is_never_shortened():
+    plan = compute(snap(at(2026, 12, 13, 21), zones=night_zones(15.0), outdoor_temperature=-10.0), S)
+    assert target(plan, "bureau") == 16.5
+
+
+def test_morning_start_off_keeps_fixed_night_end():
+    from dataclasses import replace
+    off = replace(S, morning_start=False)
+    plan = compute(snap(at(2026, 12, 14, 4, 30), zones=night_zones(17.0), outdoor_temperature=-5.0), off)
+    assert target(plan, "bureau") == 16.5
+
+
+def test_stale_room_temperature_keeps_fixed_night_end():
+    zs = (ZoneInput("bureau", "Bureau", 18.5, 1000, 15.0, temperature_stale=True),)
+    plan = compute(snap(at(2026, 12, 14, 4, 30), zones=zs, outdoor_temperature=-5.0), S)
+    assert target(plan, "bureau") == 16.5

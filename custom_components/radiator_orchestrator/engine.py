@@ -94,6 +94,23 @@ class Settings:
     solar_priority: bool = False
     # Solar: minimum surplus (W) before solar is used at all
     solar_min_surplus: float = 300.0
+    # Morning start: end the night early enough for the rooms to be back at
+    # their day target when the peak hours begin (peak_start), from the indoor
+    # and outdoor temperatures. The night never ends later than night_end, and
+    # never earlier than morning_max_lead hours before peak_start.
+    morning_start: bool = True
+    morning_max_lead: float = 3.0
+    # Heat lost per hour per degree between the day target and outdoors
+    # (°C/h per °C). Slows the predicted warm-up when it is cold outside.
+    heat_loss: float = 0.04
+    # Spare time added to the predicted warm-up, minutes.
+    morning_margin_minutes: float = 15.0
+
+
+# Warm-up speed (°C/h) with every radiator on and nothing lost outdoors, used
+# until the controller has learned the house's own figure. Measured on
+# 2026-12-14: 16.4 -> 18.5 °C at ~1.4 °C/h with 3.8 °C outside.
+DEFAULT_WARMUP_GAIN = 2.0
 
 
 @dataclass(frozen=True)
@@ -139,6 +156,13 @@ class Snapshot:
     # Since when the catch-up gap has been seen without a break (from the
     # previous plan). None = not seen at the previous run.
     catch_up_gap_since: datetime | None = None
+    # Outdoor temperature, °C. None = unknown: the night ends at night_end.
+    outdoor_temperature: float | None = None
+    # Learned warm-up speed (see DEFAULT_WARMUP_GAIN). None = default.
+    warmup_gain: float | None = None
+    # Zones whose morning warm-up has begun, and when (from the previous plan):
+    # once begun it is never undone by the room getting warmer.
+    morning_started: Mapping[str, datetime] = field(default_factory=dict)
 
 
 @dataclass
@@ -150,6 +174,10 @@ class ZonePlan:
     components: dict[str, float] = field(default_factory=dict)
     reasons: list[str] = field(default_factory=list)
     gap: float | None = None
+    # Planned end of tonight's setback for this zone (morning start), if any.
+    morning_start: datetime | None = None
+    # Its morning warm-up has begun (the night setback is over for today).
+    morning_begun: bool = False
 
     @property
     def reason(self) -> str:
@@ -169,6 +197,10 @@ class Plan:
     warnings: list[str] = field(default_factory=list)
     # Since when the catch-up gap has lasted (passed back in the next snapshot).
     catch_up_gap_since: datetime | None = None
+    # Zones whose morning warm-up has begun (passed back in the next snapshot).
+    morning_started: dict[str, datetime] = field(default_factory=dict)
+    # Predicted warm-up speed this morning, °C/h (None = no outdoor reading).
+    warmup_rate: float | None = None
 
     @property
     def summary(self) -> str:
@@ -244,6 +276,54 @@ def calendar_tempo(
 # ---------------------------------------------------------------------------
 
 
+def warmup_rate(gain: float, s: Settings, target: float, outdoor: float) -> float:
+    """Predicted warm-up speed, °C/h: slower the colder it is outside."""
+    return max(0.2, gain - s.heat_loss * (target - outdoor))
+
+
+def morning_start_time(snap: Snapshot, s: Settings, zone: ZoneInput, day_target: float) -> datetime | None:
+    """When this zone's night must end to be at day_target by peak_start.
+
+    None when it cannot be predicted (feature off, schedule-driven night, no
+    outdoor or fresh room temperature): the night then ends at night_end.
+    """
+    if (
+        not s.morning_start
+        or snap.night_from_schedule is not None
+        or snap.outdoor_temperature is None
+        or zone.temperature is None
+        or zone.temperature_stale
+    ):
+        return None
+    gain = snap.warmup_gain or DEFAULT_WARMUP_GAIN
+    rate = warmup_rate(gain, s, day_target, snap.outdoor_temperature)
+    hours = max(0.0, day_target - zone.temperature) / rate + s.morning_margin_minutes / 60
+    day = snap.now.replace(hour=0, minute=0, second=0, microsecond=0)
+    deadline = day + timedelta(hours=s.peak_start)
+    latest = day + timedelta(hours=min(s.night_end, s.peak_start))
+    earliest = deadline - timedelta(hours=s.morning_max_lead)
+    start = min(max(deadline - timedelta(hours=hours), earliest), latest)
+    # The zone's own head start (inertia) comes on top.
+    return start - timedelta(minutes=zone.night_lead_minutes)
+
+
+def _morning_started(snap: Snapshot, s: Settings, zone: ZoneInput, day_target: float,
+                     ) -> tuple[bool, datetime | None]:
+    """(warm-up begun, planned start) for the morning part of the night.
+
+    Only before peak_start: the evening part of the night is never shortened.
+    """
+    if _hour_float(snap.now) >= s.peak_start:
+        return False, None
+    began = snap.morning_started.get(zone.zone_id)
+    if began is not None and snap.now - began < timedelta(hours=12):
+        return True, began
+    start = morning_start_time(snap, s, zone, day_target)
+    if start is None:
+        return False, None
+    return snap.now >= start, start
+
+
 def _zone_night(snap: Snapshot, s: Settings, zone: ZoneInput) -> bool:
     if snap.night_from_schedule is not None:
         night = snap.night_from_schedule
@@ -271,6 +351,7 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
     base = s.away_temperature if away else zone.base_target
     comp: dict[str, float] = {"base": base}
     reasons: list[str] = ["Away" if away else "Comfort " + f"{base:.1f}°C"]
+    morning_begun, morning_at = False, None
 
     if red_now:
         comp["tempo"] = -s.tempo_offset
@@ -279,9 +360,15 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
         comp["tempo"] = s.tempo_offset
         reasons.append(f"Pre-heat before red day +{s.tempo_offset:g}°C")
     else:
-        if _zone_night(snap, s, zone):
+        morning_begun, morning_at = _morning_started(snap, s, zone, base)
+        if _zone_night(snap, s, zone) and not morning_begun:
             comp["night"] = -s.night_setback
-            reasons.append(f"Night -{s.night_setback:g}°C")
+            text = f"Night -{s.night_setback:g}°C"
+            if morning_at is not None and morning_at > snap.now:
+                text += f" until {morning_at:%H:%M}"
+            reasons.append(text)
+        elif morning_begun and morning_at is not None and _zone_night(snap, s, zone):
+            reasons.append(f"Morning warm-up since {morning_at:%H:%M}")
         if snap.primary_heat_active and not away:
             comp["primary_heat"] = -s.primary_heat_margin
             reasons.append(f"Heat pump first -{s.primary_heat_margin:g}°C")
@@ -310,6 +397,8 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
         components=comp,
         reasons=(["Held (manual)"] if zone.held else reasons),
         gap=gap,
+        morning_start=morning_at,
+        morning_begun=morning_begun,
     )
 
 
@@ -405,4 +494,20 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         solar_surplus=round(surplus),
         warnings=warnings,
         catch_up_gap_since=gap_since,
+        morning_started={
+            z.zone_id: z.morning_start for z in zones if z.morning_begun and z.morning_start
+        },
+        warmup_rate=(
+            None
+            if snap.outdoor_temperature is None or not snap.zones
+            else round(
+                warmup_rate(
+                    snap.warmup_gain or DEFAULT_WARMUP_GAIN,
+                    s,
+                    max(z.base_target for z in snap.zones),
+                    snap.outdoor_temperature,
+                ),
+                2,
+            )
+        ),
     )

@@ -12,7 +12,8 @@
           "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
           "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
-          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)"
+          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)",
+          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)"
         }
       }
     }
@@ -29,7 +30,8 @@
           "comfort_schedule_entity": "Planning confort (off = réduit de nuit)",
           "primary_heat_entity": "Source de chaleur prioritaire active (PAC)",
           "temperature_trend_entity": "Tendance de température intérieure (°C/h)",
-          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)"
+          "battery_grid_power_entity": "Batterie en charge depuis le réseau (W)",
+          "outdoor_temperature_entity": "Température extérieure (cale la relance du matin)"
         }
       }
     }
@@ -86,6 +88,9 @@
       },
       "reason": {
         "name": "Raison"
+      },
+      "morning_start": {
+        "name": "Départ de la relance du matin"
       }
     },
     "number": {
@@ -136,6 +141,12 @@
       },
       "comfort_target": {
         "name": "Consigne confort"
+      },
+      "morning_max_lead": {
+        "name": "Relance du matin : départ au plus tôt (heures avant HP)"
+      },
+      "heat_loss": {
+        "name": "Relance du matin : coefficient de pertes"
       }
     },
     "switch": {
@@ -150,6 +161,9 @@
       },
       "managed": {
         "name": "Pilotage actif"
+      },
+      "morning_start": {
+        "name": "Relance du matin selon la température extérieure"
       }
     },
     "select": {

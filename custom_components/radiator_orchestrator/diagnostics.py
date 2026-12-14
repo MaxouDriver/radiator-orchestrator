@@ -24,4 +24,6 @@ async def async_get_config_entry_diagnostics(
         "snapshot": asdict(snap),
         "plan": asdict(c.plan) if c.plan else None,
         "last_actions": c.last_actions,
+        "warmup_gain": c.warmup_gain,
+        "warmup_history": c.warmup_history,
     }

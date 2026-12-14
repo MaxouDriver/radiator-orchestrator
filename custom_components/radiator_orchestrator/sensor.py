@@ -22,7 +22,13 @@ async def async_setup_entry(
 ) -> None:
     c = entry.runtime_data
     async_add_entities(
-        [MaxPowerSensor(c), BudgetSensor(c), SummarySensor(c), BaseLoadSensor(c)]
+        [
+            MaxPowerSensor(c),
+            BudgetSensor(c),
+            SummarySensor(c),
+            BaseLoadSensor(c),
+            MorningStartSensor(c),
+        ]
     )
     for zone in c.zones.values():
         async_add_entities(
@@ -82,6 +88,39 @@ class BudgetSensor(HubEntity, SensorEntity):
                 if snap and snap.radiators_power is not None
                 else None
             ),
+            "outdoor_temperature": snap.outdoor_temperature if snap else None,
+        }
+
+
+class MorningStartSensor(HubEntity, SensorEntity):
+    """When tonight's setback ends (first zone), from the outdoor temperature."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:weather-sunset-up"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "morning_start")
+
+    @property
+    def native_value(self):
+        p = self.controller.plan
+        if p is None:
+            return None
+        times = [z.morning_start for z in p.zones if z.morning_start and not z.held]
+        return min(times) if times else None
+
+    @property
+    def extra_state_attributes(self):
+        p = self.controller.plan
+        return {
+            "warmup_rate": p.warmup_rate if p else None,
+            "warmup_gain": self.controller.warmup_gain,
+            "learned": self.controller.warmup_gain is not None,
+            "zones": {
+                z.name: z.morning_start.isoformat()
+                for z in (p.zones if p else [])
+                if z.morning_start
+            },
         }
 
 

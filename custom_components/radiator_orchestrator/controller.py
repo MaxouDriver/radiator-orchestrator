@@ -23,6 +23,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -31,6 +32,7 @@ from .const import (
     CONF_COMFORT_SCHEDULE,
     CONF_GRID_POWER,
     CONF_NIGHT_LEAD,
+    CONF_OUTDOOR_TEMP,
     CONF_PRIMARY_HEAT,
     CONF_RADIATOR_POWER,
     CONF_RADIATORS_POWER,
@@ -44,6 +46,7 @@ from .const import (
     LOGGER,
     MODE_AWAY,
     MODE_NORMAL,
+    OUTDOOR_STALE_MINUTES,
     SENSOR_STALE_MINUTES,
     STARTUP_GRACE_SECONDS,
     SUBENTRY_ZONE,
@@ -52,6 +55,7 @@ from .const import (
     TICK_SECONDS,
 )
 from .engine import (
+    DEFAULT_WARMUP_GAIN,
     BudgetReason,
     Mode,
     Plan,
@@ -63,6 +67,14 @@ from .engine import (
     compute,
     requested_target,
 )
+
+STORAGE_VERSION = 1
+# Learning of the warm-up speed: weight of each new morning, and the bounds
+# outside which a measure is taken for a glitch rather than for the house.
+WARMUP_LEARN_WEIGHT = 0.3
+WARMUP_GAIN_BOUNDS = (0.5, 6.0)
+WARMUP_MIN_RISE = 0.7  # °C: smaller warm-ups say too little
+WARMUP_MAX_HOURS = 5.0
 
 BAD_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, None, "")
 
@@ -87,6 +99,17 @@ class ZoneRuntime:
     managed: bool = True
     hold_until: datetime | None = None
     last_applied: float | None = None
+
+
+@dataclass
+class Warmup:
+    """A morning warm-up being measured (every zone started, none held)."""
+
+    started: datetime
+    start_temp: float
+    target: float
+    outdoor_sum: float = 0.0
+    outdoor_n: int = 0
 
 
 @dataclass
@@ -127,10 +150,21 @@ class Controller:
         self._debouncer = Debouncer(
             hass, LOGGER, cooldown=5, immediate=False, function=self.async_run
         )
+        # Learned warm-up speed (°C/h with no loss), kept across restarts.
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.learning"
+        )
+        self.warmup_gain: float | None = None
+        self.warmup_history: list[dict[str, Any]] = []
+        self._warmup: Warmup | None = None
 
     # ------------------------------------------------------------------ setup
 
     async def async_start(self) -> None:
+        stored = await self._store.async_load() or {}
+        gain = stored.get("warmup_gain")
+        self.warmup_gain = float(gain) if gain is not None else None
+        self.warmup_history = list(stored.get("history", []))[-20:]
         watched = [
             e
             for e in (
@@ -301,6 +335,16 @@ class Controller:
             return None
         return st.state == "off"  # schedule = comfort periods; off = night
 
+    def _outdoor(self) -> float | None:
+        entity_id = self.conf.get(CONF_OUTDOOR_TEMP)
+        if entity_id and entity_id.startswith("weather."):
+            st = self._state(entity_id)
+            try:
+                return float(st.attributes.get("temperature")) if st else None
+            except (TypeError, ValueError):
+                return None
+        return self._float(entity_id, OUTDOOR_STALE_MINUTES)
+
     def settings(self) -> Settings:
         return replace(Settings(), **self.state.settings)
 
@@ -325,6 +369,9 @@ class Controller:
                 self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
             ),
             catch_up_gap_since=self.plan.catch_up_gap_since if self.plan else None,
+            outdoor_temperature=self._outdoor(),
+            warmup_gain=self.warmup_gain,
+            morning_started=dict(self.plan.morning_started) if self.plan else {},
         )
 
     # ------------------------------------------------------------------- run
@@ -339,6 +386,7 @@ class Controller:
         self._update_issues(plan)
         if self.state.apply:
             await self._apply(plan)
+            self._learn_warmup(snap, plan)
         async_dispatcher_send(self.hass, signal_update(self.entry.entry_id))
 
     def _check_away_return(self) -> None:
@@ -392,6 +440,75 @@ class Controller:
             )
         if actions:
             self.last_actions = actions
+
+    def _learn_warmup(self, snap: Snapshot, plan: Plan) -> None:
+        """Measure each morning warm-up and adjust the predicted speed.
+
+        A warm-up is measured from the moment every managed zone has started
+        until every one of them is back at its target. The speed seen, plus
+        what the outdoor cold took (heat_loss), gives the house's warm-up gain.
+        """
+        s = self.settings()
+        by_id = {z.zone_id: z for z in snap.zones}
+        zones = [
+            zp for zp in plan.zones
+            if not zp.held
+            and not by_id[zp.zone_id].thermostat_off
+            and by_id[zp.zone_id].temperature is not None
+            and not by_id[zp.zone_id].temperature_stale
+        ]
+        if not zones or snap.mode == Mode.AWAY:
+            self._warmup = None
+            return
+        temps = [by_id[zp.zone_id].temperature for zp in zones]
+        w = self._warmup
+        if w is None:
+            if all(zp.zone_id in plan.morning_started for zp in zones):
+                started = max(plan.morning_started[zp.zone_id] for zp in zones)
+                # Only a warm-up that begins now: not one found under way after
+                # a restart, whose start temperature is unknown.
+                if snap.now - started <= timedelta(minutes=5):
+                    self._warmup = Warmup(
+                        started=snap.now,
+                        start_temp=min(temps),
+                        target=max(zp.target for zp in zones),
+                    )
+            return
+        if snap.outdoor_temperature is not None:
+            w.outdoor_sum += snap.outdoor_temperature
+            w.outdoor_n += 1
+        hours = (snap.now - w.started).total_seconds() / 3600
+        if hours > WARMUP_MAX_HOURS:
+            self._warmup = None
+            return
+        if any(t < zp.target - 0.1 for t, zp in zip(temps, zones, strict=True)):
+            return
+        self._warmup = None
+        rise = min(temps) - w.start_temp
+        if rise < WARMUP_MIN_RISE or hours < 0.25 or w.outdoor_n == 0:
+            return
+        outdoor = w.outdoor_sum / w.outdoor_n
+        seen = rise / hours + s.heat_loss * (w.target - outdoor)
+        if not WARMUP_GAIN_BOUNDS[0] <= seen <= WARMUP_GAIN_BOUNDS[1]:
+            LOGGER.info("Warm-up measure ignored: %.2f °C/h gain looks wrong", seen)
+            return
+        old = self.warmup_gain or DEFAULT_WARMUP_GAIN
+        self.warmup_gain = round(old + WARMUP_LEARN_WEIGHT * (seen - old), 3)
+        self.warmup_history = (self.warmup_history + [{
+            "date": w.started.isoformat(),
+            "rise": round(rise, 2),
+            "hours": round(hours, 2),
+            "outdoor": round(outdoor, 1),
+            "gain_seen": round(seen, 3),
+            "gain": self.warmup_gain,
+        }])[-20:]
+        LOGGER.info(
+            "Morning warm-up: +%.1f °C in %.2f h at %.1f °C outside; gain %.2f -> %.2f",
+            rise, hours, outdoor, old, self.warmup_gain,
+        )
+        self._store.async_delay_save(
+            lambda: {"warmup_gain": self.warmup_gain, "history": self.warmup_history}, 10
+        )
 
     def _update_issues(self, plan: Plan) -> None:
         issue_id = f"warnings_{self.entry.entry_id}"

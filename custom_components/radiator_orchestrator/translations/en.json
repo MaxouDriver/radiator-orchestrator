@@ -12,7 +12,8 @@
           "comfort_schedule_entity": "Comfort schedule (off = night setback)",
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
           "temperature_trend_entity": "Indoor temperature trend (°C/h)",
-          "battery_grid_power_entity": "Home battery charging from the grid (W)"
+          "battery_grid_power_entity": "Home battery charging from the grid (W)",
+          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)"
         }
       }
     }
@@ -29,7 +30,8 @@
           "comfort_schedule_entity": "Comfort schedule (off = night setback)",
           "primary_heat_entity": "Cheaper heat source active (heat pump)",
           "temperature_trend_entity": "Indoor temperature trend (°C/h)",
-          "battery_grid_power_entity": "Home battery charging from the grid (W)"
+          "battery_grid_power_entity": "Home battery charging from the grid (W)",
+          "outdoor_temperature_entity": "Outdoor temperature (times the morning warm-up)"
         }
       }
     }
@@ -86,6 +88,9 @@
       },
       "reason": {
         "name": "Reason"
+      },
+      "morning_start": {
+        "name": "Morning warm-up start"
       }
     },
     "number": {
@@ -136,6 +141,12 @@
       },
       "comfort_target": {
         "name": "Comfort target"
+      },
+      "morning_max_lead": {
+        "name": "Morning warm-up: earliest start (hours before peak)"
+      },
+      "heat_loss": {
+        "name": "Morning warm-up: heat loss factor"
       }
     },
     "switch": {
@@ -150,6 +161,9 @@
       },
       "managed": {
         "name": "Managed"
+      },
+      "morning_start": {
+        "name": "Morning warm-up from outdoor temperature"
       }
     },
     "select": {

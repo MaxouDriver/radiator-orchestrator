@@ -42,6 +42,8 @@ NUMBERS: tuple[NumberSpec, ...] = (
     NumberSpec("frost_floor", 5, 15, 0.5, "°C", "mdi:snowflake-thermometer"),
     NumberSpec("solar_max_boost", 0, 3, 0.5, "°C", "mdi:solar-power"),
     NumberSpec("solar_min_surplus", 0, 5000, 50, "W", "mdi:solar-power-variant"),
+    NumberSpec("morning_max_lead", 0.5, 6, 0.5, "h", "mdi:weather-sunset-up"),
+    NumberSpec("heat_loss", 0, 0.2, 0.01, "°C/h/°C", "mdi:home-thermometer-outline"),
 )
 
-SWITCHES: tuple[str, ...] = ("tempo_saving", "solar_priority")
+SWITCHES: tuple[str, ...] = ("tempo_saving", "solar_priority", "morning_start")

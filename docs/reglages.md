@@ -21,6 +21,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Budget radiateurs | Budget en W ; attributs : raison, jour rouge, préchauffage, surplus solaire, couleur Tempo du jour, puissance mesurée des radiateurs |
 | Synthèse | Une ligne lisible ; attributs : alertes, dernières actions |
 | Consommation hors radiateurs | Désactivée par défaut, utile pour vérifier le calcul |
+| Départ de la relance du matin | Heure où la nuit se termine (première pièce) ; attributs : vitesse de chauffe prévue (°C/h), gain appris, heure par pièce |
 
 ### Réglages (catégorie configuration)
 
@@ -32,7 +33,10 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Consommation supposée si réseau inconnu | 1500 W | Repli |
 | Température absence | 12,5 °C | Mode Absent |
 | Réduit de nuit | 2 °C | |
-| Début / fin de nuit | 20 h / 5 h | Ignorés si un planning confort est configuré |
+| Début / fin de nuit | 20 h / 5 h | Ignorés si un planning confort est configuré. Avec la relance du matin, la fin de nuit est l'heure **au plus tard** |
+| Relance du matin selon la température extérieure | on | Finit la nuit assez tôt pour être à la consigne à 6 h (début des heures pleines). Sans température extérieure configurée, la nuit finit à l'heure fixe |
+| Relance du matin : départ au plus tôt | 3 h | Heures avant 6 h : jamais avant 3 h du matin par défaut |
+| Relance du matin : coefficient de pertes | 0,04 °C/h par °C | Combien la chauffe ralentit par degré d'écart entre consigne et extérieur |
 | Décalage jour rouge Tempo | 2,5 °C | Baisse en pointe rouge, hausse en préchauffage |
 | Marge priorité PAC | 1 °C | Quand la source prioritaire est active |
 | Écart de rattrapage | 0,5 °C | Déclenche le budget complet en journée, s'il dure 5 minutes (une seule mesure basse du capteur ne suffit pas) |
@@ -65,6 +69,7 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Source de chaleur prioritaire active | non | un `binary_sensor` template « PAC autorisée » (voir ci-dessous) |
 | Tendance de température | non (solaire) | `sensor.perte_par_heure` |
 | Batterie en charge depuis le réseau | conseillé si batterie | `sensor.battery_power_from_grid` |
+| Température extérieure | conseillé | `sensor.gw1200a_outdoor_temperature` (un `weather` marche aussi) |
 
 **Source prioritaire : « autorisée », pas « en marche ».** La pompe à chaleur
 s'arrête dès qu'elle atteint sa consigne + 0,5 °C. Si l'entité suit son état
