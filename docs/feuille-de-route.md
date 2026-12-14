@@ -14,7 +14,21 @@ désactivée par défaut.
 mode, retour d'absence, Tempo et budget, consignes par pièce et pour toute
 la maison.
 
+## v0.3
+
+**Relance du matin selon la température extérieure**, apprise matin après
+matin ; rattrapage plafonné en heures pleines ; coupure de surcharge.
+
+## v0.4
+
+**Panneau « Chauffage »** (et carte équivalente) : dernières 24 h,
+relance du matin et bilan des matins, pièces, décisions, protection de
+l'abonnement.
+
 ## Ensuite
+
+- **Relance selon la prévision** : utiliser la température prévue pour la
+  nuit plutôt que la température actuelle pour annoncer l'heure de relance.
 
 - **Carte, suite** : boost temporaire d'une pièce, éditeur visuel des
   options, alertes en français.

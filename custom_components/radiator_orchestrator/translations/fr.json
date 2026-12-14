@@ -103,6 +103,9 @@
       "overload_limit": {
         "name": "Limite de surcharge"
       },
+      "subscription_power": {
+        "name": "Puissance de l’abonnement"
+      },
       "base_load_fallback": {
         "name": "Consommation supposée si réseau inconnu"
       },

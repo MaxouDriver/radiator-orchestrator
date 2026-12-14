@@ -29,7 +29,8 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | --- | --- | --- |
 | Budget complet | 3500 W | Heures creuses, préchauffage, rattrapage |
 | Budget lissé (heures pleines) | 1000 W | 6h-22h hors rattrapage |
-| Limite de surcharge | 5200 W | Jamais dépassée par la puissance max |
+| Limite de surcharge | 5200 W | Jamais dépassée par la puissance max ; au-delà pendant 30 s, coupure des radiateurs |
+| Puissance de l'abonnement | 6000 W | Affichée sur le panneau (le compteur disjoncte au-delà) ; la limite de surcharge reste en dessous pour garder une marge |
 | Consommation supposée si réseau inconnu | 1500 W | Repli |
 | Température absence | 12,5 °C | Mode Absent |
 | Réduit de nuit | 2 °C | |

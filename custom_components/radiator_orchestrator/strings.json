@@ -103,6 +103,9 @@
       "overload_limit": {
         "name": "Overload limit"
       },
+      "subscription_power": {
+        "name": "Subscription power"
+      },
       "base_load_fallback": {
         "name": "Assumed house load if grid unknown"
       },

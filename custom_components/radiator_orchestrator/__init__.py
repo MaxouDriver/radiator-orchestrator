@@ -10,6 +10,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import DOMAIN, PLATFORMS
 from .controller import Controller
 from .card import async_register_card
+from .websocket import async_register as async_register_websocket
 
 type OrchestratorConfigEntry = ConfigEntry[Controller]
 
@@ -17,8 +18,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Once per start, whatever the number of hubs: serve the dashboard card."""
+    """Once per start, whatever the number of hubs: the card, the panel and
+    the panel's websocket feed."""
     await async_register_card(hass)
+    async_register_websocket(hass)
     return True
 
 

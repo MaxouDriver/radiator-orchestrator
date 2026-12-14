@@ -31,6 +31,7 @@ NUMBERS: tuple[NumberSpec, ...] = (
     NumberSpec("full_budget", 0, 9000, 100, "W", "mdi:flash"),
     NumberSpec("smooth_budget", 0, 9000, 100, "W", "mdi:flash-outline"),
     NumberSpec("overload_limit", 1000, 36000, 100, "W", "mdi:flash-alert"),
+    NumberSpec("subscription_power", 1000, 36000, 100, "W", "mdi:meter-electric"),
     NumberSpec("base_load_fallback", 0, 9000, 100, "W", "mdi:home-lightning-bolt"),
     NumberSpec("away_temperature", 7, 20, 0.5, "°C", "mdi:airplane"),
     NumberSpec("night_setback", 0, 6, 0.5, "°C", "mdi:weather-night"),

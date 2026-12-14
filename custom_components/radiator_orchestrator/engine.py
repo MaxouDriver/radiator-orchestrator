@@ -72,6 +72,9 @@ class Settings:
     full_budget: float = 3500.0
     smooth_budget: float = 1000.0
     overload_limit: float = 5200.0
+    # The contract's power (the meter trips above it). Shown on the panel;
+    # overload_limit stays below it to keep a margin.
+    subscription_power: float = 6000.0
     base_load_fallback: float = 1500.0
     # Hours (local wall clock). Peak = smooth budget applies.
     peak_start: int = 6

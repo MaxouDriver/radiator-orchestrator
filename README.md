@@ -85,6 +85,38 @@ de l'appareil hub s'il y en a plusieurs.
 Après une mise à jour de l'intégration, si l'ancienne carte reste affichée,
 rechargez la page (le navigateur la garde parfois en cache).
 
+## Panneau « Chauffage »
+
+L'intégration ajoute aussi un panneau **Chauffage** dans la barre latérale :
+tout ce que fait l'orchestrateur, sans rien à ouvrir ni à cliquer.
+
+- **L'état en une phrase** (heures pleines, rattrapage, absence...) et les
+  couleurs Tempo d'aujourd'hui et de demain.
+- **Quatre chiffres** : température de la maison, puissance des radiateurs
+  face au budget, consommation du réseau face à l'abonnement (avec le seuil
+  de coupure), heure de la prochaine relance.
+- **Les dernières 24 h** : température et consigne envoyée, heures creuses,
+  puissance des radiateurs, budget, pics du réseau, seuil de coupure et
+  puissance de l'abonnement, avec les décisions marquées sur la courbe.
+- **La relance du matin** : fenêtre de départ, heure de chaque pièce, le
+  calcul (écart, vitesse, durée) et le bilan des derniers matins
+  (température à 6 h, consigne atteinte à quelle heure, minutes de
+  rattrapage en heures pleines).
+- **Les pièces** : état du radiateur, température, consigne envoyée et
+  pourquoi.
+- **Le journal des décisions** et la **protection de l'abonnement** (pic des
+  24 h, coupures de surcharge).
+
+Le même contenu existe en carte, pour un tableau de bord :
+
+```yaml
+type: custom:radiator-orchestrator-overview-card
+```
+
+Les données viennent de l'intégration elle-même (un journal tenu toutes les
+5 minutes, conservé au redémarrage) ; au premier démarrage, les heures
+précédentes sont reconstituées depuis les statistiques de Home Assistant.
+
 ## Développement
 
 Le moteur de décision (`custom_components/radiator_orchestrator/engine.py`)

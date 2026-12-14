@@ -66,10 +66,14 @@ from .engine import (
     ZoneInput,
     calendar_tempo,
     compute,
+    morning_start_time,
     requested_target,
 )
+from .journal import BUCKET_MINUTES, Journal
 
 STORAGE_VERSION = 1
+# Hours the panel shows; rebuilt from the recorder when the journal is younger.
+JOURNAL_HOURS = 24
 # Learning of the warm-up speed: weight of each new morning, and the bounds
 # outside which a measure is taken for a glitch rather than for the house.
 WARMUP_LEARN_WEIGHT = 0.3
@@ -171,6 +175,11 @@ class Controller:
         # Catch-up and overload-cut latches, saved for the same reason (a
         # restart must neither lift a cut nor grant a fresh catch-up).
         self._saved_latches: dict[str, Any] = {}
+        # What happened, for the "Chauffage" panel (see journal.py).
+        self.journal = Journal()
+        self._journal_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.journal"
+        )
 
     # ------------------------------------------------------------------ setup
 
@@ -190,6 +199,9 @@ class Controller:
             began = dt_util.parse_datetime(when)
             if zone_id in self.zones and began is not None:
                 self._saved_morning[zone_id] = began
+        self.journal.load(await self._journal_store.async_load())
+        self.journal.note_start(dt_util.now())
+        self.hass.async_create_task(self._async_backfill())
         watched = [
             e
             for e in (
@@ -226,6 +238,8 @@ class Controller:
             unsub()
         self._unsubs.clear()
         self._debouncer.async_cancel()
+        # A reload must find the journal as it is now, not as last saved.
+        await self._journal_store.async_save(self.journal.to_store())
 
     @callback
     def _on_ready(self, _now: datetime) -> None:
@@ -238,7 +252,14 @@ class Controller:
             self.hass.async_create_task(self.async_run())
 
     @callback
-    def _on_input(self, _event: Event) -> None:
+    def _on_input(self, event: Event) -> None:
+        if event.data.get("entity_id") == self.conf.get(CONF_GRID_POWER):
+            new: State | None = event.data.get("new_state")
+            try:
+                value = float(new.state) if new is not None else None
+            except ValueError:
+                value = None
+            self.journal.note_grid(dt_util.now(), value)
         if self._ready:
             self.hass.async_create_task(self._debouncer.async_call())
 
@@ -458,6 +479,10 @@ class Controller:
         if self.state.apply:
             await self._apply(plan)
             self._learn_warmup(snap, plan)
+        self.journal.observe(snap, plan, self.settings())
+        if self.journal.dirty:
+            self.journal.dirty = False
+            self._journal_store.async_delay_save(self.journal.to_store, 120)
         latches = {
             k: v
             for k, v in (
@@ -645,3 +670,201 @@ class Controller:
     def set_setting(self, key: str, value: Any) -> None:
         self.state.settings[key] = value
         self.request_refresh()
+
+    # ------------------------------------------------------------- the panel
+
+    async def _async_backfill(self) -> None:
+        """Rebuild the hours the journal does not cover from the recorder's
+        5-minute statistics, so the panel is full from the first day."""
+        if "recorder" not in self.hass.config.components:
+            return
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import statistics_during_period
+        from homeassistant.helpers import entity_registry as er
+
+        now = dt_util.now()
+        start = now - timedelta(hours=JOURNAL_HOURS)
+        first = (
+            dt_util.parse_datetime(self.journal.samples[0]["t"])
+            if self.journal.samples else None
+        )
+        if first is not None and first <= start + timedelta(minutes=2 * BUCKET_MINUTES):
+            return
+        end = first or now
+        reg = er.async_get(self.hass)
+        budget = reg.async_get_entity_id("sensor", DOMAIN, f"{self.entry.entry_id}_heating_budget")
+        targets = [
+            reg.async_get_entity_id("sensor", DOMAIN, f"{z.zone_id}_effective_target")
+            for z in self.zones.values()
+        ]
+        temps = [z.temperature for z in self.zones.values() if z.temperature]
+        outdoor = self.conf.get(CONF_OUTDOOR_TEMP)
+        series = {
+            "grid": self.conf.get(CONF_GRID_POWER),
+            "radiators": self.conf.get(CONF_RADIATORS_POWER),
+            "outdoor": outdoor if outdoor and outdoor.startswith("sensor.") else None,
+            "budget": budget,
+        }
+        ids = {e for e in [*series.values(), *targets, *temps] if e}
+        if not ids:
+            return
+        try:
+            stats = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass, start, end, ids, "5minute", None, {"mean", "max"},
+            )
+        except Exception as err:  # noqa: BLE001 - the panel just starts emptier
+            LOGGER.debug("No history to rebuild the journal from: %s", err)
+            return
+
+        rows: dict[float, dict[str, Any]] = {}
+
+        def put(entity_id: str | None, key: str, field_name: str = "mean") -> None:
+            for row in stats.get(entity_id or "", []):
+                ts = row["start"]
+                ts = ts.timestamp() if isinstance(ts, datetime) else float(ts)
+                value = row.get(field_name)
+                if value is not None:
+                    rows.setdefault(ts, {}).setdefault(key, []).append(value)
+
+        put(series["grid"], "grid_max", "max")
+        put(series["radiators"], "radiators")
+        put(series["outdoor"], "outdoor")
+        put(series["budget"], "budget")
+        for entity_id in targets:
+            put(entity_id, "target")
+        for entity_id in temps:
+            put(entity_id, "temp")
+        samples = []
+        for ts in sorted(rows):
+            r = rows[ts]
+            when = dt_util.as_local(dt_util.utc_from_timestamp(ts))
+            samples.append({
+                "t": when.isoformat(),
+                "temp": round(min(r["temp"]), 2) if "temp" in r else None,
+                "target": round(max(r["target"]), 1) if "target" in r else None,
+                "budget": round(r["budget"][0]) if "budget" in r else None,
+                "radiators": round(r["radiators"][0]) if "radiators" in r else None,
+                "grid_max": round(r["grid_max"][0]) if "grid_max" in r else None,
+                "outdoor": round(r["outdoor"][0], 1) if "outdoor" in r else None,
+                "reason": None,
+            })
+        self.journal.backfill(samples)
+        if self.journal.dirty:
+            self.journal.dirty = False
+            self._journal_store.async_delay_save(self.journal.to_store, 120)
+            async_dispatcher_send(self.hass, signal_update(self.entry.entry_id))
+
+    def _zone_status(self, zone: ZoneConfig) -> str:
+        """What the radiator does now, from its Versatile Thermostat."""
+        st = self.hass.states.get(zone.climate)
+        if st is None or st.state in BAD_STATES:
+            return "unavailable"
+        if st.state != HVACMode.HEAT:
+            return "off"
+        a = st.attributes
+        if (a.get("power_manager") or {}).get("overpowering_state") == "on" or a.get(
+            "overpowering_state"
+        ) == "on":
+            return "waiting"
+        return "heating" if a.get("hvac_action") == "heating" else "idle"
+
+    def _morning_forecast(self, snap: Snapshot, s: Settings) -> dict[str, datetime]:
+        """Next warm-up start per zone, during the day: the night will have
+        brought the rooms down to their night target, with today's outdoor."""
+        now = snap.now
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if now.hour + now.minute / 60 >= s.peak_start:
+            day += timedelta(days=1)
+        night_snap = replace(snap, now=day, morning_started={})
+        starts: dict[str, datetime] = {}
+        for z in snap.zones:
+            if z.held:
+                continue
+            night_zone = replace(
+                z, temperature=z.base_target - s.night_setback, temperature_stale=False
+            )
+            when = morning_start_time(night_snap, s, night_zone, z.base_target)
+            if when is not None:
+                starts[z.zone_id] = when
+        return starts
+
+    def insights(self) -> dict[str, Any]:
+        """Everything the "Chauffage" panel shows, in one message."""
+        now = dt_util.now()
+        s = self.settings()
+        p, snap = self.plan, self.snap
+        data = self.journal.payload(now)
+        data.update({
+            "now": now.isoformat(),
+            "title": self.entry.title,
+            "ready": p is not None,
+            "applying": self.state.apply,
+            "mode": self.state.mode,
+            "settings": {
+                key: getattr(s, key)
+                for key in (
+                    "peak_start", "peak_end", "night_start", "night_end",
+                    "night_setback", "overload_limit", "subscription_power",
+                    "full_budget", "smooth_budget", "morning_max_lead",
+                    "morning_margin_minutes", "morning_overshoot", "heat_loss",
+                    "catch_up_max_minutes", "morning_start",
+                )
+            },
+        })
+        if p is None or snap is None:
+            return data
+        planned = {z.zone_id: z.morning_start for z in p.zones if z.morning_start}
+        forecast = not planned
+        if forecast:
+            planned = self._morning_forecast(snap, s)
+        by_id = {z.zone_id: z for z in snap.zones}
+        data["status"] = {
+            "reason": p.budget_reason.value,
+            "budget": p.heating_budget,
+            "preheat": p.preheat,
+            "red_now": p.red_now,
+            "radiators": snap.radiators_power,
+            "grid": snap.grid_power,
+            "outdoor": snap.outdoor_temperature,
+            "tempo_today": snap.tempo_today.value,
+            "tempo_tomorrow": snap.tempo_tomorrow.value,
+            "warnings": p.warnings,
+            "overload_cut_until": p.overload_cut_until.isoformat() if p.overload_cut else None,
+            "catch_up_since": p.catch_up_since.isoformat() if p.catch_up_since else None,
+        }
+        data["zones"] = [
+            {
+                "name": z.name,
+                "temperature": by_id[z.zone_id].temperature,
+                "target": z.target,
+                "base_target": by_id[z.zone_id].base_target,
+                "components": {k: v for k, v in z.components.items() if k != "base"},
+                "held": z.held,
+                "managed": self.runtime[z.zone_id].managed,
+                "status": self._zone_status(self.zones[z.zone_id]),
+                "night_lead": by_id[z.zone_id].night_lead_minutes,
+                "morning_start": (
+                    planned[z.zone_id].isoformat() if z.zone_id in planned else None
+                ),
+                "morning_begun": z.morning_begun,
+            }
+            for z in p.zones
+        ]
+        starts = [when for when in planned.values()]
+        driven = [z for z in snap.zones if not z.held and z.temperature is not None]
+        day_target = max((z.base_target for z in driven), default=None)
+        data["morning"] = {
+            "start": min(starts).isoformat() if starts else None,
+            "forecast": forecast,
+            "rate": p.warmup_rate,
+            "gain": self.warmup_gain,
+            "learned_mornings": len(self.warmup_history),
+            "day_target": day_target,
+            "night_temperature": (
+                day_target - s.night_setback if forecast and day_target is not None
+                else min((z.temperature for z in driven), default=None)
+            ),
+            "outdoor": snap.outdoor_temperature,
+        }
+        return data
