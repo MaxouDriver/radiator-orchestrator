@@ -49,10 +49,11 @@ deux redémarrages.
 | Situation | Budget |
 | --- | --- |
 | Heures creuses (22h-6h) ou préchauffage | budget complet (3500 W) |
-| Une pièce à 0,5 °C ou plus sous sa consigne pendant 5 minutes | budget complet (rattrapage), jusqu'à ce que toutes les pièces atteignent leur consigne |
+| Heures pleines, une pièce à 0,5 °C ou plus sous sa consigne pendant 5 minutes | budget complet (rattrapage), jusqu'à ce que toutes les pièces soient à moins de 0,2 °C de leur consigne, 45 min au plus ; ensuite plus de rattrapage tant que l'écart ne s'est pas refermé |
 | Sinon, heures pleines | budget lissé (1000 W) |
 | Priorité solaire et surplus plus grand que ce budget | le surplus |
-| Puissance réseau inconnue ou figée (> 5 min) | budget lissé, avec alerte |
+| Puissance réseau inconnue ou figée (> 5 min) | budget lissé, avec alerte, de jour comme de nuit (VTherm lit le même capteur et ne peut plus délester, et le chauffe-eau tourne la nuit) |
+| Réseau au-dessus de la limite de surcharge pendant 30 s | coupure : budget 0 et toutes les pièces pilotées au plancher hors-gel pendant 5 min |
 
 Le bonus solaire n'est jamais compté dans le rattrapage : être sous une
 consigne relevée par le soleil ne fait jamais tirer sur le réseau.
@@ -78,7 +79,16 @@ renseignée, sa puissance est retirée du budget complet (jamais en dessous de
 ou une batterie qui se décharge compte pour 0.
 
 Si la puissance réseau est inconnue, on suppose une consommation hors
-radiateurs fixe (`Consommation supposée si réseau inconnu`, 1500 W).
+radiateurs fixe (`Consommation supposée si réseau inconnu`, 1500 W). De même
+si la puissance des radiateurs est inconnue, ou figée : pas de nouvelle
+valeur depuis 15 min alors qu'un VTherm chauffe (sinon les radiateurs
+seraient comptés dans la consommation de la maison).
+
+**Coupure de surcharge.** Si le réseau reste au-dessus de la limite de
+surcharge 30 s (VTherm a eu le temps de délester), toutes les pièces
+pilotées passent au plancher hors-gel et le budget à 0 pendant 5 min, sans
+dépendre du délestage de VTherm. Les pièces en attente d'un réglage manuel
+ne sont pas touchées.
 
 > La documentation de VTherm le rappelle : son délestage **n'est pas une
 > sécurité** (jusqu'à 20 s de réaction). Le disjoncteur reste la protection.

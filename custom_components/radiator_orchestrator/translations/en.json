@@ -147,6 +147,15 @@
       },
       "heat_loss": {
         "name": "Morning warm-up: heat loss factor"
+      },
+      "morning_overshoot": {
+        "name": "Morning warm-up: aim above target before peak"
+      },
+      "catch_up_release": {
+        "name": "Catch-up ends within"
+      },
+      "catch_up_max_minutes": {
+        "name": "Catch-up: longest in peak hours"
       }
     },
     "switch": {

@@ -25,8 +25,8 @@ PARIS = ZoneInfo("Europe/Paris")
 S = Settings()
 
 
-def at(y, m, d, hh, mm=0):
-    return datetime(y, m, d, hh, mm, tzinfo=PARIS)
+def at(y, m, d, hh, mm=0, ss=0):
+    return datetime(y, m, d, hh, mm, ss, tzinfo=PARIS)
 
 
 def zones(temp=19.0, **kw):
@@ -63,12 +63,14 @@ def test_night_setback_between_20_and_5():
     plan = compute(snap(at(2026, 12, 7, 23)), S)
     assert target(plan, "bureau") == 17.0
     plan = compute(snap(at(2026, 12, 8, 5, 0)), S)
+    assert target(plan, "bureau") == 19.3  # + warm-up overshoot before 06:00
+    plan = compute(snap(at(2026, 12, 8, 6, 0)), S)
     assert target(plan, "bureau") == 19.0
 
 
 def test_inertia_zone_ends_night_30_min_earlier():
     plan = compute(snap(at(2026, 12, 8, 4, 40)), S)
-    assert target(plan, "salon") == 19.0
+    assert target(plan, "salon") == 19.3
     assert target(plan, "bureau") == 17.0
 
 
@@ -165,7 +167,7 @@ def test_catch_up_when_room_far_below_target():
 
 
 def test_catch_up_continues_until_target_reached():
-    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.8), radiators_power=2000, grid_power=2600,
+    plan = compute(snap(at(2026, 12, 7, 14), zones=zones(18.7), radiators_power=2000, grid_power=2600,
                         catch_up_running=True), S)
     assert plan.budget_reason == BudgetReason.CATCH_UP
     plan = compute(snap(at(2026, 12, 7, 14), zones=zones(19.1), radiators_power=2000, grid_power=2600,
@@ -319,10 +321,10 @@ def test_missing_or_broken_target_reads_as_none():
 
 
 def test_catch_up_keeps_running_until_every_room_reaches_its_target():
-    # 14:00, the house was 0.6 °C below: catch-up began. It is now 0.2 °C below
+    # 14:00, the house was 0.6 °C below: catch-up began. It is now 0.3 °C below
     # and VTherm happens to have only one radiator on at this instant.
     p = compute(
-        snap(at(2026, 12, 14, 14), zones=zones(temp=18.8), radiators_power=1000.0,
+        snap(at(2026, 12, 14, 14), zones=zones(temp=18.7), radiators_power=1000.0,
              catch_up_running=True),
         S,
     )
@@ -482,7 +484,7 @@ def test_without_outdoor_temperature_the_night_ends_at_night_end():
     plan = compute(snap(at(2026, 12, 14, 4, 0), zones=night_zones(17.0)), S)
     assert target(plan, "bureau") == 16.5
     plan = compute(snap(at(2026, 12, 14, 5, 0), zones=night_zones(17.0)), S)
-    assert target(plan, "bureau") == 18.5
+    assert target(plan, "bureau") == 18.8
 
 
 def test_cold_night_starts_the_warm_up_earlier():
@@ -495,8 +497,8 @@ def test_cold_night_starts_the_warm_up_earlier():
     assert target(plan, "bureau") == 16.5
     assert "until 04:" in plan.zones[0].reason
     plan = compute(snap(at(2026, 12, 14, 4, 25), zones=night_zones(17.0), outdoor_temperature=-5.0), S)
-    assert target(plan, "bureau") == 18.5
-    assert plan.zones[0].reason.startswith("Comfort 18.5°C + Morning warm-up since 04:")
+    assert target(plan, "bureau") == 18.8
+    assert plan.zones[0].reason.startswith("Comfort 18.5°C + Morning warm-up since 04:25")
 
 
 def test_mild_night_never_ends_later_than_night_end():
@@ -534,7 +536,7 @@ def test_warm_up_once_begun_is_not_undone_by_the_room_warming():
     # "too early"; the warm-up keeps going.
     later = snap(at(2026, 12, 14, 4, 35), zones=night_zones(17.6), outdoor_temperature=-5.0,
                  morning_started=plan.morning_started)
-    assert target(compute(later, S), "bureau") == 18.5
+    assert target(compute(later, S), "bureau") == 18.8
     no_memory = snap(at(2026, 12, 14, 4, 35), zones=night_zones(17.6), outdoor_temperature=-5.0)
     assert target(compute(no_memory, S), "bureau") == 16.5
 
@@ -569,7 +571,99 @@ def test_night_end_after_peak_start_keeps_the_warm_up_going():
     from dataclasses import replace
     late = replace(S, night_end=6.5)
     plan = compute(snap(at(2026, 12, 14, 5, 30), zones=night_zones(17.0), outdoor_temperature=-5.0), late)
-    assert target(plan, "bureau") == 18.5
+    assert target(plan, "bureau") == 18.8
     later = snap(at(2026, 12, 14, 6, 1), zones=night_zones(17.3), outdoor_temperature=-5.0,
                  morning_started=plan.morning_started)
     assert target(compute(later, late), "bureau") == 18.5
+
+
+# --- Warm-up overshoot, catch-up release and time limit -----------------------
+
+
+def test_no_overshoot_in_away_mode_or_after_peak_start():
+    plan = compute(snap(at(2026, 12, 14, 5, 30), mode=Mode.AWAY), S)
+    assert "morning" not in plan.zones[0].components
+    plan = compute(snap(at(2026, 12, 14, 6, 0)), S)
+    assert "morning" not in plan.zones[0].components
+
+
+def test_overshoot_does_not_count_in_the_catch_up_gap():
+    plan = compute(snap(at(2026, 12, 14, 5, 30), zones=zones(19.0)), S)
+    assert plan.zones[0].target == 19.3
+    assert plan.zones[0].gap == 0.0
+
+
+def test_gap_carried_from_the_night_waits_five_minutes_after_6am():
+    # 05:50, 0.8 °C below: off-peak, the gap is not counted yet.
+    p = compute(snap(at(2026, 12, 14, 5, 50), zones=zones(18.2)), S)
+    assert p.catch_up_gap_since is None
+    p = compute(snap(at(2026, 12, 14, 6, 0), zones=zones(18.2)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    p = compute(snap(at(2026, 12, 14, 6, 5), zones=zones(18.2),
+                     catch_up_gap_since=p.catch_up_gap_since), S)
+    assert p.budget_reason == BudgetReason.CATCH_UP
+
+
+def test_catch_up_ends_within_release_of_the_target():
+    # TPI settles 0.1-0.2 °C below the target: that is close enough.
+    p = compute(snap(at(2026, 12, 14, 7), zones=zones(18.85),
+                     catch_up_since=at(2026, 12, 14, 6, 30)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.catch_up_since is None
+
+
+def test_catch_up_stops_after_45_minutes_and_does_not_restart_until_the_gap_closes():
+    p = compute(snap(at(2026, 12, 14, 6, 44), zones=zones(18.5),
+                     catch_up_since=at(2026, 12, 14, 6, 0)), S)
+    assert p.budget_reason == BudgetReason.CATCH_UP
+    p = compute(snap(at(2026, 12, 14, 6, 45), zones=zones(18.5),
+                     catch_up_since=at(2026, 12, 14, 6, 0),
+                     catch_up_gap_since=at(2026, 12, 14, 5, 59)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    assert p.catch_up_spent
+    # Still 0.5 below an hour later: no new catch-up.
+    p = compute(snap(at(2026, 12, 14, 7, 45), zones=zones(18.5), catch_up_spent=True,
+                     catch_up_gap_since=at(2026, 12, 14, 6, 0)), S)
+    assert p.budget_reason == BudgetReason.SMOOTH
+    # The gap closes: armed again.
+    p = compute(snap(at(2026, 12, 14, 9), zones=zones(18.9), catch_up_spent=True), S)
+    assert not p.catch_up_spent
+
+
+# --- Overload cut ---------------------------------------------------------------
+
+
+def test_short_overload_is_left_to_vtherm():
+    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600,
+                     overload_since=at(2026, 12, 14, 22, 59, 50)), S)
+    assert p.budget_reason == BudgetReason.OFF_PEAK
+    assert p.overload_since == at(2026, 12, 14, 22, 59, 50)
+
+
+def test_overload_lasting_30_s_cuts_every_managed_room():
+    p = compute(snap(at(2026, 12, 14, 23), grid_power=5600,
+                     overload_since=at(2026, 12, 14, 22, 59, 30)), S)
+    assert p.overload_cut
+    assert p.heating_budget == 0
+    assert all(z.target == S.frost_floor for z in p.zones)
+    assert p.zones[0].reason.startswith("Overload cut until 23:05")
+
+
+def test_overload_cut_holds_then_ends():
+    until = at(2026, 12, 14, 23, 5)
+    p = compute(snap(at(2026, 12, 14, 23, 3), grid_power=900, overload_cut_until=until), S)
+    assert p.overload_cut
+    p = compute(snap(at(2026, 12, 14, 23, 5), grid_power=900, overload_cut_until=until), S)
+    assert not p.overload_cut
+    assert p.overload_cut_until is None
+
+
+# --- Prediction with the power actually available -----------------------------
+
+
+def test_battery_charging_at_night_starts_the_warm_up_earlier():
+    z = night_zones(17.0)[0]
+    free = morning_start_time(snap(at(2026, 12, 14, 2), zones=zones(17.0), outdoor_temperature=0.0), S, z, 18.5)
+    busy = morning_start_time(snap(at(2026, 12, 14, 2), zones=zones(17.0), outdoor_temperature=0.0,
+                                   battery_from_grid=1500.0), S, z, 18.5)
+    assert busy < free

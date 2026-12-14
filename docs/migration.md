@@ -15,7 +15,8 @@ et pouvoir revenir en arrière en une minute.
 
 Comparer la **consigne effective** de chaque zone avec l'ancien capteur
 `sensor.radiator_effective_target` et sa raison avec
-`sensor.radiator_decision`. Les écarts attendus :
+`sensor.radiator_decision` (helper supprimé le 2026-12-14, remplacé par la
+synthèse de l'orchestrateur sur le tableau de bord). Les écarts attendus :
 
 | Écart | Pourquoi |
 | --- | --- |

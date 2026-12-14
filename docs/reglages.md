@@ -39,7 +39,10 @@ tableau de bord, sans recharger l'intégration, et survivent aux redémarrages.
 | Relance du matin : coefficient de pertes | 0,04 °C/h par °C | Combien la chauffe ralentit par degré d'écart entre consigne et extérieur |
 | Décalage jour rouge Tempo | 2,5 °C | Baisse en pointe rouge, hausse en préchauffage |
 | Marge priorité PAC | 1 °C | Quand la source prioritaire est active |
-| Écart de rattrapage | 0,5 °C | Déclenche le budget complet en journée, s'il dure 5 minutes (une seule mesure basse du capteur ne suffit pas) |
+| Écart de rattrapage | 0,5 °C | Déclenche le budget complet en heures pleines, s'il dure 5 minutes (une seule mesure basse du capteur ne suffit pas). Seules les heures pleines comptent : un écart venu de la nuit attend aussi 5 min après 6 h |
+| Fin du rattrapage à moins de | 0,2 °C | Le rattrapage s'arrête quand toutes les pièces sont à moins de cet écart (le TPI de VTherm s'arrête souvent un peu sous la consigne) |
+| Rattrapage : durée max en heures pleines | 45 min | Au-delà, retour au budget lissé ; pas de nouveau rattrapage tant que l'écart ne s'est pas refermé |
+| Relance du matin : viser au-dessus de la consigne | 0,3 °C | Avant 6 h, la consigne de relance est majorée : le TPI chauffe à fond jusqu'au bout, son ralentissement final se fait en heures creuses |
 | Plancher hors-gel | 10 °C | Aucune consigne en dessous |
 | Bonus solaire | 1 °C | Hausse quand le soleil chauffe gratuitement |
 | Surplus solaire minimum | 300 W | En dessous, le solaire est ignoré |

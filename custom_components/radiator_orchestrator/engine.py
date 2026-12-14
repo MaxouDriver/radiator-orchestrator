@@ -61,6 +61,7 @@ class BudgetReason(StrEnum):
     CATCH_UP = "catch_up"
     SOLAR = "solar"
     GRID_UNKNOWN = "grid_unknown"
+    OVERLOAD_CUT = "overload_cut"
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,13 @@ class Settings:
     # corridor sensor flickers every few seconds; the old automation only
     # looked every 5 minutes, so a single low reading never opened it.
     catch_up_confirm_minutes: float = 5.0
+    # Catch-up ends once every room is within this of its target. VTherm's TPI
+    # slows down near the target and often settles a little below it: waiting
+    # for the exact target kept the full budget on for hours in peak.
+    catch_up_release: float = 0.2
+    # Longest catch-up in peak hours, minutes. Past it, back to the smooth
+    # budget until the gap has closed (no new catch-up before that).
+    catch_up_max_minutes: float = 45.0
     frost_floor: float = 10.0
     solar_max_boost: float = 1.0
     # Switches
@@ -105,6 +113,15 @@ class Settings:
     heat_loss: float = 0.04
     # Spare time added to the predicted warm-up, minutes.
     morning_margin_minutes: float = 15.0
+    # During the morning warm-up (before peak_start) aim this much above the
+    # target: TPI then runs at full power to the end, and its slow last
+    # tenths happen in off-peak hours instead of opening a catch-up at 06:00.
+    morning_overshoot: float = 0.3
+    # Overload cut: grid above overload_limit for this long (VTherm's own
+    # shedding had its chance) puts every managed room to the frost floor,
+    # for overload_cut_minutes.
+    overload_cut_seconds: float = 30.0
+    overload_cut_minutes: float = 5.0
 
 
 # Warm-up speed (°C/h) with every radiator on and nothing lost outdoors, used
@@ -163,6 +180,13 @@ class Snapshot:
     # Zones whose morning warm-up has begun, and when (from the previous plan):
     # once begun it is never undone by the room getting warmer.
     morning_started: Mapping[str, datetime] = field(default_factory=dict)
+    # Catch-up state from the previous plan: when the running one began, and
+    # whether its time ran out (no new catch-up until the gap has closed).
+    catch_up_since: datetime | None = None
+    catch_up_spent: bool = False
+    # Overload state from the previous plan.
+    overload_since: datetime | None = None
+    overload_cut_until: datetime | None = None
 
 
 @dataclass
@@ -201,6 +225,14 @@ class Plan:
     morning_started: dict[str, datetime] = field(default_factory=dict)
     # Predicted warm-up speed this morning, °C/h (None = no outdoor reading).
     warmup_rate: float | None = None
+    catch_up_since: datetime | None = None
+    catch_up_spent: bool = False
+    overload_since: datetime | None = None
+    overload_cut_until: datetime | None = None
+
+    @property
+    def overload_cut(self) -> bool:
+        return self.budget_reason == BudgetReason.OVERLOAD_CUT
 
     @property
     def summary(self) -> str:
@@ -276,9 +308,18 @@ def calendar_tempo(
 # ---------------------------------------------------------------------------
 
 
-def warmup_rate(gain: float, s: Settings, target: float, outdoor: float) -> float:
-    """Predicted warm-up speed, °C/h: slower the colder it is outside."""
-    return max(0.2, gain - s.heat_loss * (target - outdoor))
+def power_share(snap: Snapshot, s: Settings) -> float:
+    """Share of the radiators' power the night budget allows (battery off it)."""
+    total = sum(z.radiator_power for z in snap.zones if not z.held) or s.full_budget
+    battery = max(snap.battery_from_grid or 0.0, 0.0)
+    return min(1.0, max(0.3, (s.full_budget - battery) / total))
+
+
+def warmup_rate(gain: float, s: Settings, target: float, outdoor: float,
+                share: float = 1.0) -> float:
+    """Predicted warm-up speed, °C/h: slower the colder it is outside, and
+    slower when part of the power is taken (battery charging)."""
+    return max(0.2, gain * share - s.heat_loss * (target - outdoor))
 
 
 def morning_start_time(snap: Snapshot, s: Settings, zone: ZoneInput, day_target: float) -> datetime | None:
@@ -296,7 +337,7 @@ def morning_start_time(snap: Snapshot, s: Settings, zone: ZoneInput, day_target:
     ):
         return None
     gain = snap.warmup_gain or DEFAULT_WARMUP_GAIN
-    rate = warmup_rate(gain, s, day_target, snap.outdoor_temperature)
+    rate = warmup_rate(gain, s, day_target, snap.outdoor_temperature, power_share(snap, s))
     hours = max(0.0, day_target - zone.temperature) / rate + s.morning_margin_minutes / 60
     day = snap.now.replace(hour=0, minute=0, second=0, microsecond=0)
     deadline = day + timedelta(hours=s.peak_start)
@@ -375,6 +416,19 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
             reasons.append(text)
         elif morning_begun and morning_at is not None and _zone_night(snap, s, zone):
             reasons.append(f"Morning warm-up since {morning_at:%H:%M}")
+        if (
+            s.morning_overshoot > 0
+            and not away
+            and "night" not in comp
+            and _hour_float(snap.now) < s.peak_start
+            and (morning_begun or _in_window(
+                _hour_float(snap.now),
+                (s.night_end - zone.night_lead_minutes / 60) % 24,
+                s.peak_start,
+            ))
+        ):
+            comp["morning"] = s.morning_overshoot
+            reasons.append(f"Warm-up +{s.morning_overshoot:g}°C before peak")
         if snap.primary_heat_active and not away:
             comp["primary_heat"] = -s.primary_heat_margin
             reasons.append(f"Heat pump first -{s.primary_heat_margin:g}°C")
@@ -393,7 +447,8 @@ def zone_target(snap: Snapshot, s: Settings, zone: ZoneInput, red_now: bool, pre
     # below a solar-raised target must never pull power from the grid.
     gap = None
     if zone.temperature is not None and not zone.temperature_stale:
-        gap = round(target - comp.get("solar", 0.0) - zone.temperature, 2)
+        gap = round(target - comp.get("solar", 0.0) - comp.get("morning", 0.0)
+                    - zone.temperature, 2)
 
     return ZonePlan(
         zone_id=zone.zone_id,
@@ -442,12 +497,46 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
     active = [z for z in zones if not z.held and z.gap is not None and z.zone_id not in off]
     max_gap = max((z.gap for z in active), default=0.0)
     peak = _in_window(h, s.peak_start, s.peak_end)
+    in_peak = peak and not preheat
     # A room far below its target must stay there for a few minutes before it
     # counts: one low reading of a noisy sensor must not open the full budget.
-    gap_since = (snap.catch_up_gap_since or snap.now) if max_gap >= s.catch_up_gap else None
+    # Only peak hours count: off-peak already has the full budget, and a gap
+    # carried over from the night must not open catch-up the minute peak begins.
+    gap_since = (
+        (snap.catch_up_gap_since or snap.now)
+        if in_peak and max_gap >= s.catch_up_gap
+        else None
+    )
     gap_confirmed = gap_since is not None and (
         snap.now - gap_since >= timedelta(minutes=s.catch_up_confirm_minutes)
     )
+    # Catch-up latch: runs until every room is within catch_up_release of its
+    # target, for at most catch_up_max_minutes; then none until the gap closes.
+    gap_closed = max_gap <= s.catch_up_release
+    running_since = snap.catch_up_since or (snap.now if snap.catch_up_running else None)
+    spent = snap.catch_up_spent and not gap_closed
+    timed_out = running_since is not None and (
+        snap.now - running_since >= timedelta(minutes=s.catch_up_max_minutes)
+    )
+    if timed_out:
+        spent = True
+    catch_up_since: datetime | None = None
+    if in_peak and not spent and not gap_closed:
+        if running_since is not None:
+            catch_up_since = running_since
+        elif gap_confirmed:
+            catch_up_since = snap.now
+
+    # Overload cut: the grid above the limit for overload_cut_seconds.
+    over = snap.grid_power is not None and snap.grid_power > s.overload_limit
+    overload_since = (snap.overload_since or snap.now) if over else None
+    cut_until = snap.overload_cut_until
+    if overload_since is not None and (
+        snap.now - overload_since >= timedelta(seconds=s.overload_cut_seconds)
+    ):
+        cut_until = snap.now + timedelta(minutes=s.overload_cut_minutes)
+    if cut_until is not None and snap.now >= cut_until:
+        cut_until = None
 
     # Battery charging from the grid comes off the full budget, and the smooth
     # budget never exceeds what is left (as the old automation did).
@@ -455,20 +544,33 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
     full = max(s.full_budget - battery, 0.0)
     smooth = min(s.smooth_budget, full)
 
-    if snap.grid_power is None:
+    if cut_until is not None:
+        budget, reason = 0.0, BudgetReason.OVERLOAD_CUT
+        warnings.append(f"Overload: radiators cut until {cut_until:%H:%M}")
+        catch_up_since = None
+    elif snap.grid_power is None:
+        # VTherm reads the same grid sensor and cannot shed blind: stay small,
+        # off-peak too (the water heater may be running).
         budget, reason = smooth, BudgetReason.GRID_UNKNOWN
         warnings.append("Grid power unknown: smooth budget only")
-    elif not peak or preheat:
+    elif not in_peak:
         budget, reason = full, BudgetReason.OFF_PEAK
-    elif gap_confirmed or (snap.catch_up_running and max_gap > 0):
-        # Catch-up: a room is far below its target; keep the full budget until
-        # every room has reached its target. The latch follows the previous
-        # run, not the measured radiator power: VTherm cycles radiators on and
-        # off (rarely all on at the instant of a run), and starts them all at
-        # once after a restart, which must not open the full budget by itself.
+    elif catch_up_since is not None:
+        # Catch-up: a room is far below its target. The latch follows the
+        # previous run, not the measured radiator power: VTherm cycles
+        # radiators on and off (rarely all on at the instant of a run), and
+        # starts them all at once after a restart, which must not open the
+        # full budget by itself.
         budget, reason = full, BudgetReason.CATCH_UP
     else:
         budget, reason = smooth, BudgetReason.SMOOTH
+
+    if cut_until is not None:
+        for zp in zones:
+            if not zp.held:
+                zp.components = {**zp.components, "overload_cut": s.frost_floor - zp.target}
+                zp.target = round(s.frost_floor, 1)
+                zp.reasons = [f"Overload cut until {cut_until:%H:%M}"]
 
     if solar_on and reason in (BudgetReason.SMOOTH, BudgetReason.CATCH_UP):
         solar_budget = min(surplus, full)
@@ -500,6 +602,10 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
         solar_surplus=round(surplus),
         warnings=warnings,
         catch_up_gap_since=gap_since,
+        catch_up_since=catch_up_since,
+        catch_up_spent=spent,
+        overload_since=overload_since,
+        overload_cut_until=cut_until,
         morning_started={
             z.zone_id: z.morning_start for z in zones if z.morning_begun and z.morning_start
         },
@@ -512,6 +618,7 @@ def compute(snap: Snapshot, s: Settings) -> Plan:
                     s,
                     max(z.base_target for z in snap.zones),
                     snap.outdoor_temperature,
+                    power_share(snap, s),
                 ),
                 2,
             )

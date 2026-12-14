@@ -119,6 +119,7 @@ const BUDGET = {
   catch_up: "Rattrapage · budget complet",
   solar: "Surplus solaire",
   grid_unknown: "Réseau inconnu · budget lissé",
+  overload_cut: "Surcharge · radiateurs coupés",
 };
 
 /** Why the effective target differs from the comfort target, in French. */
@@ -130,7 +131,9 @@ export function explain(components) {
   if (c.night) parts.push(`nuit ${signed(c.night)}`);
   if (c.primary_heat) parts.push(`PAC prioritaire ${signed(c.primary_heat)}`);
   if (c.solar) parts.push(`solaire ${signed(c.solar)}`);
+  if (c.morning) parts.push(`relance du matin ${signed(c.morning)}`);
   if (c.frost_floor) parts.push("plancher hors-gel");
+  if (c.overload_cut) parts.push("coupure surcharge");
   return parts.join(", ");
 }
 

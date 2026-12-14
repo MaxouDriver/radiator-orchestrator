@@ -73,8 +73,15 @@ STORAGE_VERSION = 1
 # outside which a measure is taken for a glitch rather than for the house.
 WARMUP_LEARN_WEIGHT = 0.3
 WARMUP_GAIN_BOUNDS = (0.5, 6.0)
-WARMUP_MIN_RISE = 0.7  # °C: smaller warm-ups say too little
-WARMUP_MAX_HOURS = 5.0
+WARMUP_MIN_RISE = 0.5  # °C: smaller warm-ups say too little
+# The measure stops this far below the day target: past it, VTherm's TPI
+# slows down and the speed seen is no longer the house's.
+WARMUP_END_GAP = 0.3
+# Radiators power not reported for this long while a thermostat is heating
+# is taken for a frozen sensor.
+RADIATORS_STALE_MINUTES = 15
+# A weather entity is refreshed about hourly.
+WEATHER_STALE_MINUTES = 180
 
 BAD_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, None, "")
 
@@ -345,17 +352,47 @@ class Controller:
         entity_id = self.conf.get(CONF_OUTDOOR_TEMP)
         if entity_id and entity_id.startswith("weather."):
             st = self._state(entity_id)
+            if st is None or dt_util.utcnow() - st.last_updated > timedelta(
+                minutes=WEATHER_STALE_MINUTES
+            ):
+                return None
             try:
-                return float(st.attributes.get("temperature")) if st else None
+                return float(st.attributes.get("temperature"))
             except (TypeError, ValueError):
                 return None
         return self._float(entity_id, OUTDOOR_STALE_MINUTES)
+
+    def _radiators_power(self) -> float | None:
+        """Measured radiators power, or None when the sensor looks frozen.
+
+        A sum sensor only reports when a value changes, so age alone means
+        nothing while every radiator is idle. But if a thermostat is heating
+        (TPI on time above 0) and the sensor has not reported for a while, it
+        is stuck: trusting it would count the radiators in the house load.
+        """
+        entity_id = self.conf.get(CONF_RADIATORS_POWER)
+        value = self._float(entity_id)
+        st = self._state(entity_id)
+        if value is None or st is None:
+            return value
+        seen = getattr(st, "last_reported", None) or st.last_updated
+        if dt_util.utcnow() - seen <= timedelta(minutes=RADIATORS_STALE_MINUTES):
+            return value
+        for zone in self.zones.values():
+            cl = self._state(zone.climate)
+            try:
+                heating = cl is not None and float(cl.attributes.get("power_percent") or 0) > 0
+            except (TypeError, ValueError):
+                heating = False
+            if heating:
+                return None
+        return value
 
     def settings(self) -> Settings:
         return replace(Settings(), **self.state.settings)
 
     def snapshot(self) -> Snapshot:
-        radiators = self._float(self.conf.get(CONF_RADIATORS_POWER))
+        radiators = self._radiators_power()
         now = dt_util.now()
         tempo_today, tempo_tomorrow = self._tempo_days(now)
         return Snapshot(
@@ -375,6 +412,10 @@ class Controller:
                 self.plan is not None and self.plan.budget_reason == BudgetReason.CATCH_UP
             ),
             catch_up_gap_since=self.plan.catch_up_gap_since if self.plan else None,
+            catch_up_since=self.plan.catch_up_since if self.plan else None,
+            catch_up_spent=self.plan.catch_up_spent if self.plan else False,
+            overload_since=self.plan.overload_since if self.plan else None,
+            overload_cut_until=self.plan.overload_cut_until if self.plan else None,
             outdoor_temperature=self._outdoor(),
             warmup_gain=self.warmup_gain,
             morning_started=(
@@ -455,9 +496,11 @@ class Controller:
     def _learn_warmup(self, snap: Snapshot, plan: Plan) -> None:
         """Measure each morning warm-up and adjust the predicted speed.
 
-        A warm-up is measured from the moment every managed zone has started
-        until every one of them is back at its target. The speed seen, plus
-        what the outdoor cold took (heat_loss), gives the house's warm-up gain.
+        Measured only on a clean stretch: from the moment every managed zone
+        has started, with the whole night budget (off-peak, no battery
+        charging, no warning), until every zone is within WARMUP_END_GAP of
+        its day target or peak hours begin. The speed seen, plus what the
+        outdoor cold took (heat_loss), gives the house's warm-up gain.
         """
         s = self.settings()
         by_id = {z.zone_id: z for z in snap.zones}
@@ -468,12 +511,17 @@ class Controller:
             and by_id[zp.zone_id].temperature is not None
             and not by_id[zp.zone_id].temperature_stale
         ]
-        if not zones or snap.mode == Mode.AWAY:
-            self._warmup = None
-            return
-        temps = [by_id[zp.zone_id].temperature for zp in zones]
+        clean = (
+            bool(zones)
+            and snap.mode != Mode.AWAY
+            and plan.budget_reason == BudgetReason.OFF_PEAK
+            and (snap.battery_from_grid or 0.0) <= 50
+            and not [w for w in plan.warnings if not w.startswith("Tempo")]
+        )
         w = self._warmup
         if w is None:
+            if not clean or plan.preheat or plan.red_now:
+                return
             if all(zp.zone_id in plan.morning_started for zp in zones):
                 started = max(plan.morning_started[zp.zone_id] for zp in zones)
                 # Only a warm-up that begins now: not one found under way after
@@ -481,20 +529,26 @@ class Controller:
                 if snap.now - started <= timedelta(minutes=5):
                     self._warmup = Warmup(
                         started=snap.now,
-                        start_temp=min(temps),
-                        target=max(zp.target for zp in zones),
+                        start_temp=min(by_id[zp.zone_id].temperature for zp in zones),
+                        # The day target, without the warm-up overshoot.
+                        target=max(zp.target - zp.components.get("morning", 0.0)
+                                   for zp in zones),
                     )
             return
-        if snap.outdoor_temperature is not None:
-            w.outdoor_sum += snap.outdoor_temperature
-            w.outdoor_n += 1
-        hours = (snap.now - w.started).total_seconds() / 3600
-        if hours > WARMUP_MAX_HOURS:
+        peak_begun = snap.now.hour + snap.now.minute / 60 >= s.peak_start
+        if not peak_begun and not clean:
+            LOGGER.debug("Warm-up measure dropped: budget not clean (%s)", plan.budget_reason)
             self._warmup = None
             return
-        if any(t < zp.target - 0.1 for t, zp in zip(temps, zones, strict=True)):
+        if not peak_begun and snap.outdoor_temperature is not None:
+            w.outdoor_sum += snap.outdoor_temperature
+            w.outdoor_n += 1
+        temps = [by_id[zp.zone_id].temperature for zp in zones]
+        reached = all(t >= w.target - WARMUP_END_GAP for t in temps)
+        if not reached and not peak_begun:
             return
         self._warmup = None
+        hours = (snap.now - w.started).total_seconds() / 3600
         rise = min(temps) - w.start_temp
         if rise < WARMUP_MIN_RISE or hours < 0.25 or w.outdoor_n == 0:
             return

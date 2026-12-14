@@ -147,6 +147,15 @@
       },
       "heat_loss": {
         "name": "Relance du matin : coefficient de pertes"
+      },
+      "morning_overshoot": {
+        "name": "Relance du matin : viser au-dessus de la consigne avant HP"
+      },
+      "catch_up_release": {
+        "name": "Fin du rattrapage à moins de"
+      },
+      "catch_up_max_minutes": {
+        "name": "Rattrapage : durée max en heures pleines"
       }
     },
     "switch": {
